@@ -45,7 +45,6 @@
 .day.training{--day-color:var(--learn);--day-text:#302305}
 .day.fixed{--day-color:var(--fixed);--day-text:#452019}
 .day.quiet{--day-color:var(--quiet);--day-text:#344151}
-.day.end{--day-color:#28755c;--day-text:#fff}
 .day.today .num{background:#182b49;color:#fff}
 .day.eligible{background:var(--day-color);outline:2px solid #fff;outline-offset:-4px}
 .day.eligible::after{background:white}
@@ -114,7 +113,6 @@
 <span><i class="swatch" style="background:var(--company)"></i>Entreprise</span>
 <span><i class="swatch" style="background:var(--fixed)"></i>Formation verrouillée</span>
 <span><i class="swatch" style="background:var(--quiet)"></i>Repos / férié</span>
-<span><i class="swatch" style="background:#28755c"></i>Fin de formation</span>
 <span class="move-legend" hidden><i class="swatch source"></i>Jour à déplacer</span>
 <span class="move-legend" hidden><i class="swatch destination"></i>Nouvelle date proposée</span>
 </div>
@@ -188,7 +186,7 @@ function datesOf(request){
   };
 }
 function published(requests=appliedRequests()){
-  const days = new Map([[trainingStart,"entry"],[trainingEnd,"end"]]);
+  const days = new Map([[trainingStart,"entry"],[trainingEnd,"training"]]);
   const legacyRhythms = requests.filter(r=>!r.calendarChange);
   for(let date=addDays(trainingStart,6);date<trainingEnd;date=addDays(date,1)){
     if(monthOf(date)!==defenseMonth && weekday(date)===effectiveDay(date,legacyRhythms) && workday(date)) days.set(date,"training");
@@ -242,7 +240,7 @@ function reserved(date,exclude){
   });
 }
 const eventNames = {
-  entry:["Rentrée","fixed"],end:["Fin de formation","end"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
+  entry:["Rentrée","fixed"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
   absence:["Formation · Absence","training"],validated:["Assiduité validée","fixed"],
   holiday:["Jour férié","quiet"],weekend:["Repos","quiet"],outside:["Hors formation","quiet"],company:["Entreprise","company"]
 };
@@ -255,14 +253,13 @@ function typeOn(date, days){
 function sourceError(date, days, exclude){
   const type = days.get(date);
   if(type==="entry") return "La journée de rentrée est verrouillée.";
-  if(type==="end" || type==="fixed") return "Cette journée de formation est non modifiable.";
+  if(type==="fixed") return "Cette journée de formation est non modifiable.";
   if(type==="validated") return "L’assiduité de cette journée a déjà été validée.";
   if(!type) return "Choisissez un jour de formation dans le calendrier.";
   if(reserved(date,exclude)) return "Une demande de modification est déjà en cours pour cette date.";
   return "";
 }
 function targetError(date, days, exclude){
-  if(monthOf(date)===defenseMonth) return "Aucun jour de formation ne peut être ajouté pendant le mois de soutenance.";
   if(!inside(date)) return "Choisissez une date comprise dans la période de formation.";
   if(holidays.has(date)) return "Cette date est fériée. Choisissez un autre jour.";
   if(!workday(date)) return "Choisissez une date du lundi au vendredi.";
@@ -270,6 +267,11 @@ function targetError(date, days, exclude){
   if(days.has(date)) return "Une journée de formation est déjà prévue à cette date.";
   if(reserved(date,exclude)) return "Une demande est déjà en cours pour cette date.";
   return "";
+}
+function defenseChangeError({removed,added}){
+  const count = dates=>dates.filter(date=>monthOf(date)===defenseMonth).length;
+  return count(added)>count(removed) ?
+    "Une date du mois de soutenance peut uniquement remplacer un jour de formation de ce même mois." : "";
 }
 function rhythmPlan(draft, exclude, current=published()){
   if(!draft || !draft.effect || draft.effect<demoDay || monthOf(draft.effect)>=defenseMonth || !(draft.day>=1 && draft.day<=5))return null;
@@ -304,6 +306,7 @@ function rhythmPlan(draft, exclude, current=published()){
       proposed.set(date,"training");
     }
   }
+  if(!problem)problem=defenseChangeError(adjustments);
   const difference=proposed.size-current.size;
   if(!problem && difference===0){
     const months = new Set([...proposed.keys()].map(monthOf));
@@ -347,6 +350,8 @@ function issueFor({removed,added}, exclude){
     const problem = targetError(date,days,exclude);
     if(problem) return problem;
   }
+  const defenseProblem = defenseChangeError({removed,added});
+  if(defenseProblem)return defenseProblem;
   const finalDates = new Set([...days.keys()].filter(d=>!removed.includes(d)).concat(added));
   for(const month of new Set(removed.map(monthOf))){
     if(![...finalDates].some(d=>monthOf(d)===month)) return "Au moins un jour de formation doit rester en "+monthName(month)+".";
@@ -412,7 +417,7 @@ function drawCalendar(){
     const reasons = flagged.get(date);
     const title = cap(dateName(date,true))+" · "+[label,...eventLabels].join(" · ")+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
     const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
-    const lock = ["fixed","validated","entry","end"].includes(type) && !isFrom && !isTo;
+    const lock = ["fixed","validated","entry"].includes(type) && !isFrom && !isTo;
     const classes = "day "+style+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
     const marker = reasons?'<span class="review-marker" aria-hidden="true">!</span>':lock?'<span class="date-icon" aria-hidden="true">🔒</span>':"";
     const eventRows = events.map(([kind,text])=>'<span class="calendar-event '+kind+'" aria-hidden="true">'+esc(text)+'</span>').join("");
