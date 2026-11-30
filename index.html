@@ -219,8 +219,11 @@ function initCoachDates(){
 function pending(exclude){
   return model.requests.filter(request=>request.status==="pending" && request.id!==exclude);
 }
-function remaining(){
-  return Math.max(0,quota-appliedRequests().reduce((sum,r)=>sum+datesOf(r).removed.length,0));
+function moveDays(requests){
+  return requests.reduce((total,request)=>total+(request.type==="move"?datesOf(request).removed.length:0),0);
+}
+function remaining(exclude){
+  return Math.max(0,quota-moveDays(appliedRequests())-moveDays(pending(exclude)));
 }
 function reserved(date,exclude){
   return pending(exclude).some(r=>{
@@ -324,7 +327,8 @@ function reviewReason(dates, days){
 }
 function issueFor({removed,added}, exclude){
   if(!removed.length || removed.length!==added.length) return "Sélectionnez autant de jours à retirer que de nouvelles dates.";
-  if(removed.length>remaining()) return "Il vous reste "+remaining()+" déplacement(s). Contactez votre coordinateur pédagogique pour demander des jours supplémentaires.";
+  const available=remaining(exclude);
+  if(removed.length>available) return "Il vous reste "+available+" déplacement(s). Contactez votre coordinateur pédagogique pour demander des jours supplémentaires.";
   const days = published();
   for(const date of removed){
     const problem = sourceError(date,days,exclude);
@@ -409,12 +413,13 @@ function drawCalendar(){
 function drawSummary(){
   $("role-label").textContent=view.role==="cp"?"Coordinateur pédagogique":"Maître d’apprentissage";
   const rule = remaining();
+  const held = moveDays(pending());
   const values = [
     ["▦","Jour habituel",cap(weekdays[effectiveDay(demoDay)]),"glyph-amber"],
-    ["↻","Déplacements restants",rule+" sur "+quota,""],
+    ["↻","Déplacements restants",rule+" sur "+quota,"",held ? held+" en attente de validation" : ""],
     ["◷","Demandes en cours",String(pending().length),"glyph-green"]
   ];
-  $("metrics").innerHTML = values.map(([icon,label,value,style])=>'<div class="metric"><span class="glyph '+style+'" aria-hidden="true">'+icon+'</span><div><div class="metric-label">'+label+'</div><div class="metric-value">'+value+'</div></div></div>').join("");
+  $("metrics").innerHTML = values.map(([icon,label,value,style,detail])=>'<div class="metric"><span class="glyph '+style+'" aria-hidden="true">'+icon+'</span><div><div class="metric-label">'+label+'</div><div class="metric-value">'+value+'</div>'+(detail?'<div class="metric-label">'+detail+'</div>':"")+'</div></div>').join("");
   $("hero-actions").innerHTML = view.role==="ma" ?
     '<button class="btn primary" data-action="start">Déplacer des jours de formation</button><button class="btn" data-action="rhythm">Changer le jour habituel</button>' :
     '<button class="btn primary" data-action="show-pending">Voir les demandes à traiter</button>';
@@ -583,7 +588,7 @@ function handleDay(date){
   else {
     const problem = isTraining ? sourceError(date,days,view.editing) : targetError(date,days,view.editing);
     if(problem){feedback(problem);return;}
-    if(selection.length>=remaining()){
+    if(selection.length>=remaining(view.editing)){
       feedback("Vous avez atteint le nombre de déplacements restants.");
       return;
     }
@@ -739,7 +744,7 @@ document.addEventListener("click", event=>{
   }
   else if(action==="submit-move") submitMove();
   else if(action==="reset"){
-    model = seed();
+    model = {requests:[],lastId:0};
     initCoachDates();
     save();
     transition("idle");
