@@ -166,7 +166,7 @@ function loadModel(){
   catch {return seed();}
 }
 let model = loadModel();
-const view = {role:"ma",month:monthOf(demoDay),tab:"pending",mode:"idle",removed:[],added:[],reason:"",selected:null,request:null,message:"",tone:"",refusing:false,editing:null};
+const view = {role:"ma",month:monthOf(demoDay),tab:"pending",mode:"idle",removed:[],added:[],reason:"",selected:null,request:null,message:"",tone:"",refusing:false,editing:null,rhythm:null};
 function save(){
   try {localStorage.setItem(storageKey,JSON.stringify(model));}
   catch { /* The preview can still be used in memory. */ }
@@ -186,15 +186,16 @@ function datesOf(request){
 }
 function published(requests=appliedRequests()){
   const days = new Map([[trainingStart,"entry"],[trainingEnd,"end"]]);
+  const legacyRhythms = requests.filter(r=>!r.calendarChange);
   for(let date=addDays(trainingStart,6);date<trainingEnd;date=addDays(date,1)){
-    if(monthOf(date)!==defenseMonth && weekday(date)===effectiveDay(date,requests) && workday(date)) days.set(date,"training");
+    if(monthOf(date)!==defenseMonth && weekday(date)===effectiveDay(date,legacyRhythms) && workday(date)) days.set(date,"training");
   }
   for(const date of fixedDays) days.set(date,"fixed");
   days.set(coachDay,"coach");
   days.set(absenceDay,"absence");
   days.set(validatedDay,"validated");
   for(const request of requests.slice().reverse()){
-    const {removed,added}=datesOf(request);
+    const {removed,added}=request.calendarChange ?? datesOf(request);
     for(const date of removed) days.delete(date);
     for(const date of added) days.set(date,"training");
   }
@@ -208,7 +209,7 @@ function remaining(){
 }
 function reserved(date,exclude){
   return pending(exclude).some(r=>{
-    const {removed,added}=datesOf(r);
+    const {removed,added}=r.calendarChange ?? datesOf(r);
     return removed.includes(date)||added.includes(date);
   });
 }
@@ -242,6 +243,55 @@ function targetError(date, days, exclude){
   if(days.has(date)) return "Une journée de formation est déjà prévue à cette date.";
   if(reserved(date,exclude)) return "Une demande est déjà en cours pour cette date.";
   return "";
+}
+function rhythmPlan(draft, exclude, current=published()){
+  if(!draft || !draft.effect || draft.effect<demoDay || monthOf(draft.effect)>=defenseMonth || !(draft.day>=1 && draft.day<=5))return null;
+  const requests = appliedRequests();
+  const plannedRhythms = [{...draft,type:"rhythm"},...requests];
+  const exceptions = new Set();
+  for(const request of requests){
+    const dates = request.type==="rhythm" ? request.adjustments : datesOf(request);
+    if(dates)for(const date of [...dates.removed,...dates.added])exceptions.add(date);
+  }
+  const baseline = new Map(current);
+  for(let date=draft.effect;monthOf(date)<defenseMonth;date=addDays(date,1)){
+    if(exceptions.has(date)||reserved(date,exclude)||!workday(date))continue;
+    const oldDay=effectiveDay(date,requests);
+    const newDay=effectiveDay(date,plannedRhythms);
+    if(oldDay===newDay)continue;
+    if(weekday(date)===oldDay && baseline.get(date)==="training")baseline.delete(date);
+    if(weekday(date)===newDay && !baseline.has(date))baseline.set(date,"training");
+  }
+  const proposed = new Map(baseline);
+  const adjustments=draft.adjustments ?? {removed:[],added:[]};
+  let problem="";
+  for(const date of adjustments.removed){
+    problem=(date<draft.effect?"La date précède la prise d’effet.":"") || sourceError(date,baseline,exclude);
+    if(problem)break;
+    proposed.delete(date);
+  }
+  if(!problem){
+    for(const date of adjustments.added){
+      problem=(date<draft.effect?"La date précède la prise d’effet.":"") || targetError(date,baseline,exclude);
+      if(problem)break;
+      proposed.set(date,"training");
+    }
+  }
+  const difference=proposed.size-current.size;
+  if(!problem && difference===0){
+    const months = new Set([...proposed.keys()].map(monthOf));
+    for(let month=monthOf(trainingStart);month<=monthOf(trainingEnd);){
+      if(!months.has(month)){problem="Au moins un jour de formation doit rester en "+monthName(month)+".";break;}
+      const next=asDate(month+"-01");
+      next.setUTCMonth(next.getUTCMonth()+1);
+      month=monthOf(key(next));
+    }
+  }
+  const calendarChange={
+    removed:[...current.keys()].filter(date=>!proposed.has(date)).sort(),
+    added:[...proposed.keys()].filter(date=>!current.has(date)).sort()
+  };
+  return {baseline,proposed,difference,problem,calendarChange};
 }
 function reviewDetails({removed,added}, days){
   const details = new Map();
@@ -297,7 +347,7 @@ function renderNotice(){
   $("notice").textContent = view.message;
 }
 function transition(mode){
-  Object.assign(view,{mode,removed:[],added:[],selected:null,request:null,reason:"",refusing:false,editing:null,message:""});
+  Object.assign(view,{mode,removed:[],added:[],selected:null,request:null,reason:"",refusing:false,editing:null,rhythm:mode==="rhythm"?{day:0,effect:"",reason:"",adjustments:{removed:[],added:[]}}:null,message:""});
 }
 function selectedDate(){
   return view.selected;
@@ -305,12 +355,14 @@ function selectedDate(){
 function drawCalendar(){
   const days = published();
   const preview = view.role==="cp" && view.mode==="request" ? pending().find(r=>r.id===view.request) : null;
-  const previewDays = preview?.type==="rhythm" ? published([preview,...appliedRequests()]) : null;
+  const draftPlan = view.mode==="rhythm" && view.rhythm.day!==effectiveDay(view.rhythm.effect || demoDay) ? rhythmPlan(view.rhythm,view.editing,days) : null;
+  const previewDays = draftPlan?.proposed ?? (preview?.type==="rhythm" ? published([preview,...appliedRequests()]) : null);
   const {removed,added} = preview ? datesOf(preview) : view;
   const flagged = flagsForRequest(preview,days);
   for(const item of document.querySelectorAll(".move-legend"))item.hidden=!(view.mode==="move" || removed.length || added.length || previewDays);
   $("month-title").textContent = cap(monthName(view.month));
   const lesson = view.mode==="move"?"Cliquez sur les jours de formation à retirer et sur les nouvelles dates. Recliquez pour désélectionner.":
+    draftPlan?"Calendrier prévisionnel · Cliquez sur les dates pour équilibrer le nombre de jours de formation.":
     preview?"Aperçu de la demande · Les dates en vigueur restent applicables jusqu’à la validation.":"";
   $("instruction").innerHTML = lesson ? '<div class="cal-instruction">'+lesson+'</div>' : "";
   const first = view.month+"-01";
@@ -321,8 +373,9 @@ function drawCalendar(){
     const isFrom = removed.includes(date) || (previewDays && days.has(date) && !previewDays.has(date));
     const isTo = added.includes(date) || (previewDays && !days.has(date) && previewDays.has(date));
     const pendingDate = reserved(date);
-    const choose = view.mode==="move";
-    const eligible = choose && !(days.has(date)?sourceError(date,days,view.editing):targetError(date,days,view.editing));
+    const choose = view.mode==="move" || Boolean(draftPlan);
+    const selectableDays=draftPlan?.baseline ?? days;
+    const eligible = choose && (!draftPlan || date>=view.rhythm.effect) && !(selectableDays.has(date)?sourceError(date,selectableDays,view.editing):targetError(date,selectableDays,view.editing));
     const picked = isFrom || isTo || date===view.selected;
     const label = isFrom?"À déplacer":isTo?"Date proposée":name;
     const reasons = flagged.get(date);
@@ -390,11 +443,44 @@ function movementPanel(){
     '<div class="actions"><button class="btn primary" data-action="submit-move" '+(!balanced||problem?"disabled":"")+'>'+(view.editing?"Enregistrer la modification":rule?"Envoyer pour validation":"Confirmer")+'</button><button class="btn plain" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div>';
 }
 function rhythmPanel(){
-  const draft = pending().find(r=>r.id===view.editing);
+  const draft = view.rhythm;
   return '<h2>Changer le jour habituel</h2><p class="muted">Jour actuel · <b>'+weekdays[effectiveDay(demoDay)]+'</b></p>'+
-    '<form id="rhythm-form"><label class="field">Nouveau jour<select name="day" required><option value="">Choisir un jour</option>'+weekdays.slice(1,6).map((d,i)=>i+1===effectiveDay(demoDay)?"":'<option value="'+(i+1)+'"'+(draft?.day===i+1?' selected':'')+'>'+cap(d)+'</option>').join("")+'</select></label>'+
-    '<label class="field">Date de prise d’effet souhaitée<input type="date" name="effect" min="'+demoDay+'" max="'+addDays(defenseMonth+"-01",-1)+'" value="'+esc(draft?.effect)+'" required></label><label class="field">Motif de la demande (facultatif)<textarea name="reason" rows="2">'+esc(draft?.reason)+'</textarea></label>'+
-    '<div class="info-box">Votre coordinateur pédagogique valide le changement. Les dates en vigueur s’appliquent jusque-là.</div><div class="actions"><button class="btn primary" type="submit">'+(draft?"Enregistrer la modification":"Envoyer pour validation")+'</button><button class="btn plain" type="button" data-action="cancel">'+(draft?"Quitter la modification":"Annuler")+'</button></div></form>';
+    '<form id="rhythm-form"><label class="field">Nouveau jour<select name="day" required><option value="">Choisir un jour</option>'+weekdays.slice(1,6).map((d,i)=>'<option value="'+(i+1)+'"'+(draft.day===i+1?' selected':'')+'>'+cap(d)+'</option>').join("")+'</select></label>'+
+    '<label class="field">Date de prise d’effet souhaitée<input type="date" name="effect" min="'+demoDay+'" max="'+addDays(defenseMonth+"-01",-1)+'" value="'+esc(draft.effect)+'" required></label><label class="field">Motif de la demande (facultatif)<textarea name="reason" rows="2">'+esc(draft.reason)+'</textarea></label>'+
+    '<div id="rhythm-status" aria-live="polite"></div><div class="info-box">Votre coordinateur pédagogique valide le changement. Les dates en vigueur s’appliquent jusque-là.</div><div class="actions"><button class="btn primary" id="submit-rhythm" type="submit" disabled>'+(view.editing?"Enregistrer la modification":"Envoyer pour validation")+'</button><button class="btn plain" type="button" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div></form>';
+}
+function drawRhythmStatus(plan=rhythmPlan(view.rhythm,view.editing)){
+  const status=$("rhythm-status");
+  const submit=$("submit-rhythm");
+  if(!status||!submit)return;
+  const sameDay=plan && view.rhythm.day===effectiveDay(view.rhythm.effect);
+  submit.disabled=!plan||sameDay||plan.difference!==0||Boolean(plan.problem);
+  if(!plan || sameDay){status.innerHTML='<p class="muted">'+(sameDay?"Choisissez un jour différent du jour habituel.":"Choisissez le nouveau jour et sa date de prise d’effet pour afficher l’aperçu.")+'</p>';return;}
+  const delta=plan.difference;
+  const count=Math.abs(delta);
+  const message=delta?(delta<0?"Ajoutez ":"Enlevez ")+count+" jour"+(count===1?"":"s")+" de formation pour conserver le nombre de jours de formation prévus au contrat.":
+    "Le nombre de jours de formation prévus au contrat est conservé.";
+  status.innerHTML='<div class="info-box '+(delta||plan.problem?"warn":"success")+'">'+message+
+    (plan.problem?'<p>'+esc(plan.problem)+'</p>':"")+'<p>Calendrier en vigueur · '+(plan.proposed.size-delta)+' jours<br>Prévisionnel · '+plan.proposed.size+' jours</p></div>';
+}
+function adjustRhythm(date){
+  const draft=view.rhythm;
+  const plan=rhythmPlan(draft,view.editing);
+  if(!plan||draft.day===effectiveDay(draft.effect)){feedback("Choisissez d’abord le nouveau jour et sa date de prise d’effet.");return;}
+  if(date<draft.effect){feedback("Choisissez une date à partir de la prise d’effet.");return;}
+  const dropping=plan.baseline.has(date);
+  const selected=dropping?draft.adjustments.removed:draft.adjustments.added;
+  const index=selected.indexOf(date);
+  if(index>=0)selected.splice(index,1);
+  else{
+    const problem=dropping?sourceError(date,plan.baseline,view.editing):targetError(date,plan.baseline,view.editing);
+    if(problem){feedback(problem);return;}
+    selected.push(date);
+  }
+  feedback("");
+  drawCalendar();
+  drawRhythmStatus();
+  $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
 }
 function flagsForRequest(request, days){
   if(request?.type!=="move")return new Map();
@@ -439,6 +525,7 @@ function drawSide(){
     }
   }
   side.innerHTML = (content?'<section class="card side-card">'+content+'</section>':"")+summaryCard();
+  if(mode==="rhythm")drawRhythmStatus();
 }
 function render(){
   drawSummary();
@@ -455,7 +542,8 @@ function openRequest(request){
 }
 function handleDay(date){
   const days = published();
-  if(view.role==="cp" || ["rhythm","request"].includes(view.mode)){
+  if(view.role==="ma" && view.mode==="rhythm"){adjustRhythm(date);return;}
+  if(view.role==="cp" || view.mode==="request"){
     view.selected = date;
     if(view.role==="cp" && view.mode!=="request") view.mode = "idle";
     render();
@@ -503,6 +591,9 @@ function openEditor(request){
     view.removed=[...removed];
     view.added=[...added];
     view.reason=request.reason ?? "";
+  }else{
+    const adjustments=request.adjustments ?? {removed:[],added:[]};
+    view.rhythm={day:request.day,effect:request.effect,reason:request.reason ?? "",adjustments:{removed:[...adjustments.removed],added:[...adjustments.added]}};
   }
   const date=request.effect ?? view.removed.slice().sort()[0];
   if(date)view.month=monthOf(date);
@@ -535,6 +626,15 @@ function completeRequest(status,response=""){
   if(status==="applied" && request.type==="move"){
     const problem = issueFor(datesOf(request),request.id);
     if(problem){feedback(problem+" Vous pouvez refuser la demande en précisant le motif."); return;}
+  }
+  if(status==="applied" && request.type==="rhythm"){
+    const plan=rhythmPlan(request,request.id);
+    if(!plan || plan.difference!==0 || plan.problem ||
+       (request.calendarChange && JSON.stringify(request.calendarChange)!==JSON.stringify(plan.calendarChange))){
+      feedback(plan?.problem || "Le calendrier a changé depuis la demande. Refusez la demande afin que le maître d’apprentissage puisse envoyer un nouvel aperçu.");
+      return;
+    }
+    request.calendarChange=plan.calendarChange;
   }
   request.status = status;
   request.response = response;
@@ -631,7 +731,19 @@ document.addEventListener("click", event=>{
   }
 });
 document.addEventListener("input", event=>{
-  if(event.target.id==="move-reason") view.reason=event.target.value;
+  const field=event.target;
+  if(field.id==="move-reason") view.reason=field.value;
+  if(field.form?.id!=="rhythm-form")return;
+  if(field.name==="reason"){view.rhythm.reason=field.value;return;}
+  const day=Number(field.form.elements.day.value);
+  const effect=field.form.elements.effect.value;
+  if(day===view.rhythm.day && effect===view.rhythm.effect)return;
+  Object.assign(view.rhythm,{day,effect,adjustments:{removed:[],added:[]}});
+  const plan=rhythmPlan(view.rhythm,view.editing);
+  if(plan)view.month=monthOf(effect);
+  feedback("");
+  drawCalendar();
+  drawRhythmStatus(plan);
 });
 document.addEventListener("submit", event=>{
   const form = event.target;
@@ -655,7 +767,12 @@ document.addEventListener("submit", event=>{
     feedback("Choisissez un jour ouvré et une date d’effet avant le mois de soutenance.");
     return;
   }
-  const rhythm={oldDay:effectiveDay(effect),day,effect,reason,review:"Changement durable du jour de formation hebdomadaire"};
+  const oldDay=effectiveDay(effect);
+  if(day===oldDay){feedback("Choisissez un jour différent du jour habituel.");return;}
+  const adjustments=view.rhythm.adjustments;
+  const plan=rhythmPlan({day,effect,adjustments},view.editing);
+  if(!plan||plan.difference!==0||plan.problem){feedback(plan?.problem || "Équilibrez le calendrier avant d’envoyer la demande.");return;}
+  const rhythm={oldDay,day,effect,reason,adjustments,calendarChange:plan.calendarChange,review:"Changement durable du jour de formation hebdomadaire"};
   if(view.editing)saveEdit(rhythm);
   else insertRequest({type:"rhythm",...rhythm,status:"pending"});
 });
