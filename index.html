@@ -67,6 +67,7 @@
 .review-dates{margin-top:10px}.review-dates h3{margin-bottom:4px}.review-dates ul{margin:0;padding:0;list-style:none}.review-dates li{border-top:1px solid var(--edge);padding:5px 0}.review-dates li p{color:var(--muted)}.review-marker{position:absolute;right:5px;top:4px;display:grid;place-items:center;min-width:17px;height:17px;border-radius:50%;background:#663900;color:white;font-weight:800;font-size:.72rem;line-height:1}.day.needs-review::after{display:none}
 .calendar-event{display:block;width:100%;min-width:0;padding:2px 4px;border-left:3px solid;border-radius:4px;background:#fff;color:#202b40;font-size:.7rem;font-weight:700;line-height:1.25;overflow-wrap:anywhere;hyphens:auto}.calendar-event.coach{border-color:#744096;background:#f7edff}.calendar-event.entry{border-color:#a34741;background:#fff4f1}.calendar-event.cp{border-color:#167c81;background:#e5f7f7}.calendar-event.xpe{border-color:#ab4a15;background:#fff0e2}.day .calendar-event+.calendar-event{margin-top:1px}.day-events{display:grid;gap:4px;margin:6px 0 0;padding:0;list-style:none}
 @media(max-width:820px){.calendar-event{font-size:.63rem;padding:1px 3px}}@media(max-width:510px){.calendar-event{padding:1px 2px;border-left-width:2px;font-size:.57rem}}
+.date-block{margin:8px 12px}.day.unavailable{cursor:not-allowed}.day.unavailable:not(.has-lock)::after{content:"×";position:absolute;right:6px;top:3px;font-weight:800;font-size:.85rem;color:inherit}
 </style>
 </head>
 <body>
@@ -106,6 +107,7 @@
 <section class="card" aria-labelledby="month-title">
 <div class="cal-head"><h2 id="month-title" aria-live="polite"></h2><div class="cal-controls"><button class="btn" data-action="today">Aujourd’hui</button><button class="btn icon" data-action="prev" aria-label="Mois précédent">‹</button><button class="btn icon" data-action="next" aria-label="Mois suivant">›</button></div></div>
 <div id="instruction"></div>
+<div id="date-block" class="info-box warn date-block" role="status" hidden></div>
 <div class="weekdays" aria-hidden="true"><span>Lun.</span><span>Mar.</span><span>Mer.</span><span>Jeu.</span><span>Ven.</span><span>Sam.</span><span>Dim.</span></div>
 <div id="days" class="days" aria-labelledby="month-title"></div>
 <div class="legend" aria-label="Légende">
@@ -145,6 +147,7 @@ const demoDay = "2026-12-02";
 const trainingStart = "2026-11-10";
 const trainingEnd = "2027-10-29";
 const defenseMonth = monthOf(trainingEnd);
+const minimumMonthlyTrainingDays = 2;
 const monthBeforeDefense = "2027-09";
 const quota = 20;
 const weekdays = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"];
@@ -167,7 +170,7 @@ function loadModel(){
   catch {return seed();}
 }
 let model = loadModel();
-const view = {role:"ma",month:monthOf(demoDay),tab:"pending",mode:"idle",removed:[],added:[],reason:"",selected:null,request:null,message:"",tone:"",refusing:false,editing:null,rhythm:null};
+const view = {role:"ma",month:monthOf(demoDay),tab:"pending",mode:"idle",removed:[],added:[],reason:"",selected:null,request:null,message:"",tone:"",refusing:false,editing:null,rhythm:null,blockedDate:null};
 function save(){
   try {localStorage.setItem(storageKey,JSON.stringify(model));}
   catch { /* The preview can still be used in memory. */ }
@@ -186,7 +189,7 @@ function datesOf(request){
   };
 }
 function published(requests=appliedRequests()){
-  const days = new Map([[trainingStart,"entry"],[trainingEnd,"training"]]);
+  const days = new Map([[trainingStart,"entry"],[trainingEnd,"end"]]);
   const legacyRhythms = requests.filter(r=>!r.calendarChange);
   for(let date=addDays(trainingStart,6);date<trainingEnd;date=addDays(date,1)){
     if(monthOf(date)!==defenseMonth && weekday(date)===effectiveDay(date,legacyRhythms) && workday(date)) days.set(date,"training");
@@ -197,8 +200,8 @@ function published(requests=appliedRequests()){
   days.set(validatedDay,"validated");
   for(const request of requests.slice().reverse()){
     const {removed,added}=request.calendarChange ?? datesOf(request);
-    for(const date of removed) days.delete(date);
-    for(const date of added) days.set(date,"training");
+    for(const date of removed)if(monthOf(date)!==defenseMonth)days.delete(date);
+    for(const date of added)if(monthOf(date)!==defenseMonth)days.set(date,"training");
   }
   return days;
 }
@@ -213,6 +216,7 @@ const demoAppointments = {
 function dayEvents(date,type){
   const events = [];
   if(type==="entry")events.push(["entry","Rentrée"]);
+  if(type==="end")events.push(["entry","Fin de formation"]);
   if(hasCoach(date))events.push(["coach","Visio Learning Coach"]);
   return events.concat(demoAppointments[date] ?? []);
 }
@@ -243,7 +247,7 @@ function reserved(date,exclude){
   });
 }
 const eventNames = {
-  entry:["Rentrée","fixed"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
+  entry:["Rentrée","fixed"],end:["Fin de formation","fixed"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
   absence:["Formation · Absence","training"],validated:["Assiduité validée","fixed"],
   holiday:["Jour férié","quiet"],weekend:["Repos","quiet"],outside:["Hors formation","quiet"],company:["Entreprise","company"]
 };
@@ -256,25 +260,37 @@ function typeOn(date, days){
 function sourceError(date, days, exclude){
   const type = days.get(date);
   if(type==="entry") return "La journée de rentrée est verrouillée.";
-  if(type==="fixed") return "Cette journée de formation est non modifiable.";
-  if(type==="validated") return "L’assiduité de cette journée a déjà été validée.";
+  if(type==="end") return "Cette journée marque la fin de la formation et sa date ne peut pas être modifiée.";
+  if(type==="fixed") return "Cette journée de formation est obligatoire et sa date ne peut pas être modifiée.";
+  if(type==="validated") return "L’assiduité de cette journée a déjà été validée. Elle ne peut plus être modifiée depuis votre calendrier.";
   if(!type) return "Choisissez un jour de formation dans le calendrier.";
-  if(reserved(date,exclude)) return "Une demande de modification est déjà en cours pour cette date.";
+  if(reserved(date,exclude)) return "Une demande est déjà en cours pour cette journée. Vous pouvez la modifier ou l’annuler dans l’onglet Demandes en cours.";
   return "";
 }
 function targetError(date, days, exclude){
-  if(!inside(date)) return "Choisissez une date comprise dans la période de formation.";
-  if(holidays.has(date)) return "Cette date est fériée. Choisissez un autre jour.";
-  if(!workday(date)) return "Choisissez une date du lundi au vendredi.";
-  if(date<demoDay) return "Choisissez une nouvelle date à venir.";
+  if(date>trainingEnd) return "La date choisie se situe après la fin de la formation. Choisissez une date comprise dans la période de formation.";
+  if(date<trainingStart) return "Choisissez une date comprise dans la période de formation.";
+  if(monthOf(date)===defenseMonth) return "Aucun jour de formation ne peut être ajouté ou déplacé pendant le mois de soutenance. Choisissez une autre date.";
+  if(!workday(date)) return "Choisissez une date du lundi au vendredi, hors jours fériés.";
   if(days.has(date)) return "Une journée de formation est déjà prévue à cette date.";
-  if(reserved(date,exclude)) return "Une demande est déjà en cours pour cette date.";
+  if(reserved(date,exclude)) return "Une demande est déjà en cours pour cette journée. Vous pouvez la modifier ou l’annuler dans l’onglet Demandes en cours.";
   return "";
 }
-function defenseChangeError({removed,added}){
-  const count = dates=>dates.filter(date=>monthOf(date)===defenseMonth).length;
-  return count(added)>count(removed) ?
-    "Une date du mois de soutenance peut uniquement remplacer un jour de formation de ce même mois." : "";
+function monthlyMinimumError(dates, checkedMonths){
+  const counts = new Map();
+  for(const date of dates){
+    const month=monthOf(date);
+    counts.set(month,(counts.get(month) ?? 0)+1);
+  }
+  for(const month of checkedMonths){
+    if(month!==defenseMonth && (counts.get(month) ?? 0)<minimumMonthlyTrainingDays){
+      return "Au moins 2 jours de formation doivent rester programmés en "+monthName(month)+". Choisissez une autre date dans le même mois ou conservez la journée actuelle.";
+    }
+  }
+  return "";
+}
+function quotaError(available){
+  return "Cette demande dépasserait la limite de "+quota+" jours de formation modifiables. Vous avez déjà utilisé ou réservé "+(quota-available)+" jours sur "+quota+".";
 }
 function rhythmPlan(draft, exclude, current=published()){
   if(!draft || !draft.effect || draft.effect<demoDay || monthOf(draft.effect)>=defenseMonth || !(draft.day>=1 && draft.day<=5))return null;
@@ -309,17 +325,8 @@ function rhythmPlan(draft, exclude, current=published()){
       proposed.set(date,"training");
     }
   }
-  if(!problem)problem=defenseChangeError(adjustments);
   const difference=proposed.size-current.size;
-  if(!problem && difference===0){
-    const months = new Set([...proposed.keys()].map(monthOf));
-    for(let month=monthOf(trainingStart);month<=monthOf(trainingEnd);){
-      if(!months.has(month)){problem="Au moins un jour de formation doit rester en "+monthName(month)+".";break;}
-      const next=asDate(month+"-01");
-      next.setUTCMonth(next.getUTCMonth()+1);
-      month=monthOf(key(next));
-    }
-  }
+  if(!problem && difference===0)problem=monthlyMinimumError(proposed.keys(),new Set([...current.keys()].map(monthOf)));
   const calendarChange={
     removed:[...current.keys()].filter(date=>!proposed.has(date)).sort(),
     added:[...proposed.keys()].filter(date=>!current.has(date)).sort()
@@ -343,7 +350,7 @@ function reviewReason(dates, days){
 function issueFor({removed,added}, exclude){
   if(!removed.length || removed.length!==added.length) return "Sélectionnez autant de jours à retirer que de nouvelles dates.";
   const available=remaining(exclude);
-  if(removed.length>available) return "Il vous reste "+available+" déplacement(s). Contactez votre coordinateur pédagogique pour demander des jours supplémentaires.";
+  if(removed.length>available) return quotaError(available);
   const days = published();
   for(const date of removed){
     const problem = sourceError(date,days,exclude);
@@ -353,13 +360,8 @@ function issueFor({removed,added}, exclude){
     const problem = targetError(date,days,exclude);
     if(problem) return problem;
   }
-  const defenseProblem = defenseChangeError({removed,added});
-  if(defenseProblem)return defenseProblem;
   const finalDates = new Set([...days.keys()].filter(d=>!removed.includes(d)).concat(added));
-  for(const month of new Set(removed.map(monthOf))){
-    if(![...finalDates].some(d=>monthOf(d)===month)) return "Au moins un jour de formation doit rester en "+monthName(month)+".";
-  }
-  return "";
+  return monthlyMinimumError(finalDates,new Set(removed.map(monthOf)));
 }
 function requestTitle(r){return r.type==="rhythm"?"Changement du jour habituel":"Déplacement de formation";}
 function dateGroups({removed,added}, newLabel="Nouvelles dates"){
@@ -373,17 +375,21 @@ function describe(r){
   return "Retrait · "+format(removed)+"  |  Ajout · "+format(added);
 }
 function badge(r){return '<span class="badge '+r.status+'">'+statusText[r.status]+'</span>';}
-function feedback(message="",tone="warn"){
+function feedback(message="",tone="warn",date=null){
   view.message = message;
   view.tone = tone;
+  view.blockedDate = date;
   renderNotice();
 }
 function renderNotice(){
   $("notice").className = "info-box alert "+view.tone;
-  $("notice").textContent = view.message;
+  $("notice").textContent = view.blockedDate ? "" : view.message;
+  const dateBlock=$("date-block");
+  dateBlock.hidden=!view.blockedDate;
+  dateBlock.textContent=view.blockedDate ? cap(dateName(view.blockedDate,true))+" · "+view.message : "";
 }
 function transition(mode){
-  Object.assign(view,{mode,removed:[],added:[],selected:null,request:null,reason:"",refusing:false,editing:null,rhythm:mode==="rhythm"?{day:0,effect:"",reason:"",adjustments:{removed:[],added:[]}}:null,message:""});
+  Object.assign(view,{mode,removed:[],added:[],selected:null,request:null,reason:"",refusing:false,editing:null,rhythm:mode==="rhythm"?{day:0,effect:"",reason:"",adjustments:{removed:[],added:[]}}:null,message:"",blockedDate:null});
 }
 function selectedDate(){
   return view.selected;
@@ -413,19 +419,21 @@ function drawCalendar(){
     const pendingDate = reserved(date);
     const choose = view.mode==="move" || Boolean(draftPlan);
     const selectableDays=draftPlan?.baseline ?? days;
-    const eligible = choose && (!draftPlan || date>=view.rhythm.effect) && !(selectableDays.has(date)?sourceError(date,selectableDays,view.editing):targetError(date,selectableDays,view.editing));
+    const blocked = choose && (draftPlan && date<view.rhythm.effect ? "Choisissez une date à partir de la prise d’effet." :
+      selectableDays.has(date)?sourceError(date,selectableDays,view.editing):targetError(date,selectableDays,view.editing));
+    const eligible = choose && !blocked;
     const picked = isFrom || isTo || date===view.selected;
     const label = isFrom?"À déplacer":isTo?"Date proposée":name;
     const eventLabels = events.map(([,text])=>text).filter(text=>text!==label);
     const reasons = flagged.get(date);
     const title = cap(dateName(date,true))+" · "+[label,...eventLabels].join(" · ")+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
     const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
-    const lock = ["fixed","validated","entry"].includes(type) && !isFrom && !isTo;
-    const classes = "day "+style+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
+    const lock = ["fixed","validated","entry","end"].includes(type) && !isFrom && !isTo;
+    const classes = "day "+style+(lock?" has-lock":"")+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
     const marker = reasons?'<span class="review-marker" aria-hidden="true">!</span>':lock?'<span class="date-icon" aria-hidden="true">🔒</span>':"";
     const eventRows = events.map(([kind,text])=>'<span class="calendar-event '+kind+'" aria-hidden="true">'+esc(text)+'</span>').join("");
     const tag = pendingDate&&!isFrom&&!isTo?'<span class="day-tag">En attente</span>':"";
-    cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+title+'"'+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+title+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+eventRows+tag+'</button>');
+    cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+title+'"'+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+esc(blocked?title+" · "+blocked:title)+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+eventRows+tag+'</button>');
   }
   while(cells.length%7) cells.push('<span class="no-day" aria-hidden="true"></span>');
   $("days").innerHTML = cells.join("");
@@ -508,14 +516,14 @@ function adjustRhythm(date){
   const draft=view.rhythm;
   const plan=rhythmPlan(draft,view.editing);
   if(!plan||draft.day===effectiveDay(draft.effect)){feedback("Choisissez d’abord le nouveau jour et sa date de prise d’effet.");return;}
-  if(date<draft.effect){feedback("Choisissez une date à partir de la prise d’effet.");return;}
+  if(date<draft.effect){feedback("Choisissez une date à partir de la prise d’effet.","warn",date);return;}
   const dropping=plan.baseline.has(date);
   const selected=dropping?draft.adjustments.removed:draft.adjustments.added;
   const index=selected.indexOf(date);
   if(index>=0)selected.splice(index,1);
   else{
     const problem=dropping?sourceError(date,plan.baseline,view.editing):targetError(date,plan.baseline,view.editing);
-    if(problem){feedback(problem);return;}
+    if(problem){feedback(problem,"warn",date);return;}
     selected.push(date);
   }
   feedback("");
@@ -598,7 +606,8 @@ function handleDay(date){
     if(problem){
       view.selected = date;
       drawCalendar();drawSide();
-      feedback(!days.has(date)&&dayEvents(date,typeOn(date,days)).length?"":problem);
+      if(days.has(date))feedback(problem,"warn",date);
+      else feedback();
       return;
     }
     transition("move");
@@ -609,14 +618,16 @@ function handleDay(date){
   if(index>=0) selection.splice(index,1);
   else {
     const problem = isTraining ? sourceError(date,days,view.editing) : targetError(date,days,view.editing);
-    if(problem){feedback(problem);return;}
-    if(selection.length>=remaining(view.editing)){
-      feedback("Vous avez atteint le nombre de déplacements restants.");
+    if(problem){feedback(problem,"warn",date);return;}
+    const available=remaining(view.editing);
+    if(selection.length>=available){
+      feedback(quotaError(available),"warn",date);
       return;
     }
     selection.push(date);
   }
   view.message = "";
+  view.blockedDate = null;
   render();
   $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
 }
@@ -709,7 +720,12 @@ document.addEventListener("click", event=>{
     return;
   }
   if(action==="date"){handleDay(id); return;}
-  if(["today","next","prev"].includes(action)){jumpMonth(action); drawCalendar(); return;}
+  if(["today","next","prev"].includes(action)){
+    jumpMonth(action);
+    if(view.blockedDate)feedback();
+    drawCalendar();
+    return;
+  }
   if(action==="start"){transition("move"); render();}
   else if(action==="rhythm"){transition("rhythm"); render(); $("rhythm-form").querySelector("select").focus();}
   else if(action==="cancel"){transition("idle"); render();}
