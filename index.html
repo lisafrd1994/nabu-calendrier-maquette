@@ -112,7 +112,7 @@
 <span><i class="swatch" style="background:var(--learn)"></i>Formation</span>
 <span><i class="swatch" style="background:var(--company)"></i>Entreprise</span>
 <span><i class="swatch" style="background:var(--fixed)"></i>Formation verrouillée</span>
-<span><b class="coach-badge">Visio LC</b> Visio Learning Coach · jour verrouillé</span>
+<span><b class="coach-badge">Visio LC</b> Visio Learning Coach</span>
 <span><i class="swatch" style="background:var(--quiet)"></i>Repos / férié</span>
 <span><i class="swatch" style="background:#28755c"></i>Rentrée / fin de formation</span>
 <span class="move-legend" hidden><i class="swatch source"></i>Jour à déplacer</span>
@@ -154,7 +154,6 @@ const holidays = new Set(["2026-11-11","2026-12-25","2027-01-01","2027-03-29","2
 const fixedDays = new Set(["2026-12-14","2026-12-15","2027-03-19","2027-04-23","2027-05-25","2027-09-28"]);
 const coachDay = "2027-01-14";
 const preferredCoachDates = ["2026-11-10","2026-12-31",coachDay,"2027-02-11","2027-03-11","2027-04-08","2027-05-13","2027-06-10","2027-07-08","2027-08-12","2027-09-09",trainingEnd];
-const coachBlocked = "Cette journée de formation ne peut pas être déplacée : une visio avec le Learning Coach est prévue.";
 const absenceDay = "2026-11-26";
 const validatedDay = "2026-11-12";
 const storageKey = "nabu-calendar-demo-v1";
@@ -195,7 +194,7 @@ function published(requests=appliedRequests()){
     if(monthOf(date)!==defenseMonth && weekday(date)===effectiveDay(date,legacyRhythms) && workday(date)) days.set(date,"training");
   }
   for(const date of fixedDays) days.set(date,"fixed");
-  days.set(coachDay,"coach");
+  days.set(coachDay,"training");
   days.set(absenceDay,"absence");
   days.set(validatedDay,"validated");
   for(const request of requests.slice().reverse()){
@@ -233,7 +232,7 @@ function reserved(date,exclude){
 }
 const eventNames = {
   entry:["Rentrée","end"],end:["Fin de formation","end"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
-  coach:["Formation · Visio LC","fixed"],absence:["Formation · Absence","training"],validated:["Assiduité validée","fixed"],
+  absence:["Formation · Absence","training"],validated:["Assiduité validée","fixed"],
   holiday:["Jour férié","quiet"],weekend:["Repos","quiet"],outside:["Hors formation","quiet"],company:["Entreprise","company"]
 };
 function typeOn(date, days){
@@ -244,7 +243,6 @@ function typeOn(date, days){
 }
 function sourceError(date, days, exclude){
   const type = days.get(date);
-  if(hasCoach(date))return coachBlocked;
   if(type==="entry") return "La journée de rentrée est verrouillée.";
   if(type==="end" || type==="fixed") return "Cette journée de formation est non modifiable.";
   if(type==="validated") return "L’assiduité de cette journée a déjà été validée.";
@@ -273,7 +271,7 @@ function rhythmPlan(draft, exclude, current=published()){
   }
   const baseline = new Map(current);
   for(let date=draft.effect;monthOf(date)<defenseMonth;date=addDays(date,1)){
-    if(hasCoach(date)||exceptions.has(date)||reserved(date,exclude)||!workday(date))continue;
+    if(exceptions.has(date)||reserved(date,exclude)||!workday(date))continue;
     const oldDay=effectiveDay(date,requests);
     const newDay=effectiveDay(date,plannedRhythms);
     if(oldDay===newDay)continue;
@@ -397,12 +395,12 @@ function drawCalendar(){
     const selectableDays=draftPlan?.baseline ?? days;
     const eligible = choose && (!draftPlan || date>=view.rhythm.effect) && !(selectableDays.has(date)?sourceError(date,selectableDays,view.editing):targetError(date,selectableDays,view.editing));
     const picked = isFrom || isTo || date===view.selected;
-    const label = isFrom?"À déplacer":isTo?"Date proposée":hasVisio?"Visio Learning Coach · journée non modifiable"+(style==="end"?" · "+name:""):name;
+    const label = (isFrom?"À déplacer":isTo?"Date proposée":name)+(hasVisio?" · Visio Learning Coach":"");
     const reasons = flagged.get(date);
     const title = cap(dateName(date,true))+" · "+label+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
     const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
-    const lock = (hasVisio || ["fixed","coach","validated","entry","end"].includes(typeOn(date,days))) && !isFrom && !isTo;
-    const classes = "day "+(hasVisio&&style!=="end"?"fixed":style)+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
+    const lock = ["fixed","validated","entry","end"].includes(typeOn(date,days)) && !isFrom && !isTo;
+    const classes = "day "+style+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
     const marker = reasons?'<span class="review-marker" aria-hidden="true">!</span>':lock?'<span class="date-icon" aria-hidden="true">🔒</span>':"";
     const tag = hasVisio?'<span class="coach-badge" aria-hidden="true">Visio LC</span>':pendingDate&&!isFrom&&!isTo?'<span class="day-tag">En attente</span>':"";
     cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+title+'"'+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+title+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+tag+'</button>');
@@ -488,7 +486,6 @@ function adjustRhythm(date){
   const draft=view.rhythm;
   const plan=rhythmPlan(draft,view.editing);
   if(!plan||draft.day===effectiveDay(draft.effect)){feedback("Choisissez d’abord le nouveau jour et sa date de prise d’effet.");return;}
-  if(hasCoach(date)){feedback(coachBlocked);return;}
   if(date<draft.effect){feedback("Choisissez une date à partir de la prise d’effet.");return;}
   const dropping=plan.baseline.has(date);
   const selected=dropping?draft.adjustments.removed:draft.adjustments.added;
