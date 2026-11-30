@@ -151,7 +151,7 @@ const weekdays = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","same
 const holidays = new Set(["2026-11-11","2026-12-25","2027-01-01","2027-03-29","2027-05-01","2027-05-06","2027-05-08","2027-07-14","2027-08-15","2027-11-01","2027-11-11"]);
 const fixedDays = new Set(["2026-12-14","2026-12-15","2027-03-19","2027-04-23","2027-05-25","2027-09-28"]);
 const coachDay = "2027-01-14";
-const preferredCoachDates = ["2026-11-10","2026-12-31",coachDay,"2027-02-11","2027-03-11","2027-04-08","2027-05-13","2027-06-10","2027-07-08","2027-08-12","2027-09-09",trainingEnd];
+const preferredCoachDates = ["2026-11-10","2026-12-31",coachDay,"2027-02-11","2027-03-11","2027-04-08","2027-05-13","2027-06-10","2027-07-08","2027-08-12","2027-09-09"];
 const absenceDay = "2026-11-26";
 const validatedDay = "2026-11-12";
 const storageKey = "nabu-calendar-demo-v1";
@@ -217,7 +217,10 @@ function dayEvents(date,type){
   return events.concat(demoAppointments[date] ?? []);
 }
 function initCoachDates(){
-  if(model.coachDates)return;
+  if(model.coachDates){
+    model.coachDates = model.coachDates.filter(date=>date!==trainingEnd);
+    return;
+  }
   const scheduled = [...published().keys()].sort();
   model.coachDates = preferredCoachDates.map(preferred=>{
     const dates=scheduled.filter(date=>monthOf(date)===monthOf(preferred));
