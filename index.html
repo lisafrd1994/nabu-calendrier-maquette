@@ -145,6 +145,7 @@ const cap = text => text.charAt(0).toUpperCase() + text.slice(1);
 const esc = text => String(text ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
 const demoDay = "2026-12-02";
 const trainingStart = "2026-11-10";
+const firstWeekEnd = addDays(trainingStart,7-(weekday(trainingStart)+6)%7);
 const trainingEnd = "2027-10-29";
 const defenseMonth = monthOf(trainingEnd);
 const minimumMonthlyTrainingDays = 2;
@@ -154,9 +155,9 @@ const weekdays = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","same
 const holidays = new Set(["2026-11-11","2026-12-25","2027-01-01","2027-03-29","2027-05-01","2027-05-06","2027-05-08","2027-07-14","2027-08-15","2027-11-01","2027-11-11"]);
 const fixedDays = new Set(["2026-12-14","2026-12-15","2027-03-19","2027-04-23","2027-05-25","2027-09-28"]);
 const coachDay = "2027-01-14";
-const preferredCoachDates = ["2026-11-10","2026-12-31",coachDay,"2027-02-11","2027-03-11","2027-04-08","2027-05-13","2027-06-10","2027-07-08","2027-08-12","2027-09-09"];
+const preferredCoachDates = ["2026-11-19","2026-12-31",coachDay,"2027-02-11","2027-03-11","2027-04-08","2027-05-13","2027-06-10","2027-07-08","2027-08-12","2027-09-09"];
 const absenceDay = "2026-11-26";
-const validatedDay = "2026-11-12";
+const validatedDay = "2026-11-23";
 const storageKey = "nabu-calendar-demo-v1";
 const statusText = {pending:"En attente",applied:"Appliquée",refused:"Refusée",withdrawn:"Retirée"};
 const seed = () => ({requests:[
@@ -176,6 +177,7 @@ function save(){
   catch { /* The preview can still be used in memory. */ }
 }
 function inside(date){return date>=trainingStart && date<=trainingEnd;}
+function inEntryWeek(date){return date>=trainingStart && date<firstWeekEnd;}
 function workday(date){return weekday(date)>=1 && weekday(date)<=5 && !holidays.has(date);}
 function appliedRequests(){return model.requests.filter(request => request.status==="applied");}
 function effectiveDay(date, requests=appliedRequests()){
@@ -191,7 +193,7 @@ function datesOf(request){
 function published(requests=appliedRequests()){
   const days = new Map([[trainingStart,"entry"],[trainingEnd,"end"]]);
   const legacyRhythms = requests.filter(r=>!r.calendarChange);
-  for(let date=addDays(trainingStart,6);date<trainingEnd;date=addDays(date,1)){
+  for(let date=firstWeekEnd;date<trainingEnd;date=addDays(date,1)){
     if(monthOf(date)!==defenseMonth && weekday(date)===effectiveDay(date,legacyRhythms) && workday(date)) days.set(date,"training");
   }
   for(const date of fixedDays) days.set(date,"fixed");
@@ -200,6 +202,7 @@ function published(requests=appliedRequests()){
   days.set(validatedDay,"validated");
   for(const request of requests.slice().reverse()){
     const {removed,added}=request.calendarChange ?? datesOf(request);
+    if(added.some(inEntryWeek))continue;
     for(const date of removed)if(monthOf(date)!==defenseMonth)days.delete(date);
     for(const date of added)if(monthOf(date)!==defenseMonth)days.set(date,"training");
   }
@@ -221,15 +224,21 @@ function dayEvents(date,type){
   return events.concat(demoAppointments[date] ?? []);
 }
 function initCoachDates(){
+  const days = published();
+  const scheduled = [...days.keys()].sort();
+  const chooseDate=preferred=>{
+    const dates=scheduled.filter(date=>monthOf(date)===monthOf(preferred)&&!inEntryWeek(date));
+    if(monthOf(preferred)===monthOf(trainingStart)){
+      return [preferred,...dates].find(date=>dates.includes(date)&&days.get(date)==="training"&&!reserved(date));
+    }
+    return [preferred,...dates].find(date=>dates.includes(date)&&!reserved(date)) ?? dates[0];
+  };
   if(model.coachDates){
-    model.coachDates = model.coachDates.filter(date=>date!==trainingEnd);
+    model.coachDates = model.coachDates.map(date=>inEntryWeek(date)?chooseDate(preferredCoachDates[0]):date)
+      .filter(date=>date&&date!==trainingEnd);
     return;
   }
-  const scheduled = [...published().keys()].sort();
-  model.coachDates = preferredCoachDates.map(preferred=>{
-    const dates=scheduled.filter(date=>monthOf(date)===monthOf(preferred));
-    return [preferred,...dates].find(date=>dates.includes(date)&&!reserved(date)) ?? dates[0];
-  }).filter(Boolean);
+  model.coachDates = preferredCoachDates.map(chooseDate).filter(Boolean);
 }
 function pending(exclude){
   return model.requests.filter(request=>request.status==="pending" && request.id!==exclude);
@@ -270,6 +279,7 @@ function sourceError(date, days, exclude){
 function targetError(date, days, exclude){
   if(date>trainingEnd) return "La date choisie se situe après la fin de la formation. Choisissez une date comprise dans la période de formation.";
   if(date<trainingStart) return "Choisissez une date comprise dans la période de formation.";
+  if(inEntryWeek(date)) return "La rentrée est le seul jour de formation prévu cette semaine. Choisissez une date à partir de la semaine suivante.";
   if(monthOf(date)===defenseMonth) return "Aucun jour de formation ne peut être ajouté ou déplacé pendant le mois de soutenance. Choisissez une autre date.";
   if(!workday(date)) return "Choisissez une date du lundi au vendredi, hors jours fériés.";
   if(days.has(date)) return "Une journée de formation est déjà prévue à cette date.";
