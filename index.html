@@ -66,7 +66,7 @@
 @media(max-width:510px){.cp-queue .request{grid-template-columns:1fr}.request-actions{justify-content:flex-start}}
 .date-groups{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0;font-size:.82rem}.date-groups>div{padding:6px;border:1px solid var(--edge);border-radius:6px}.date-groups ul{margin:4px 0 0;padding-left:16px}.date-groups li+li{margin-top:3px}
 .review-dates{margin-top:10px}.review-dates h3{margin-bottom:4px}.review-dates ul{margin:0;padding:0;list-style:none}.review-dates li{border-top:1px solid var(--edge);padding:5px 0}.review-dates li p{color:var(--muted)}.review-marker{position:absolute;right:5px;top:4px;display:grid;place-items:center;min-width:17px;height:17px;border-radius:50%;background:#663900;color:white;font-weight:800;font-size:.72rem;line-height:1}.day.needs-review::after{display:none}
-.coach-badge{display:inline-block;background:#63347d;color:#fff;border-radius:4px;padding:1px 4px;font-size:.69rem;line-height:1.3;font-weight:700;white-space:nowrap}.day .coach-badge{max-width:100%;overflow:hidden;text-overflow:ellipsis}@media(max-width:510px){.day .coach-badge{font-size:.51rem;padding:1px 2px}}
+.coach-badge,.entry-badge{display:inline-block;color:#fff;border-radius:4px;padding:1px 4px;font-size:.69rem;line-height:1.3;font-weight:700;white-space:nowrap}.coach-badge{background:#63347d}.entry-badge{background:#793c35}.day :is(.coach-badge,.entry-badge){max-width:100%;overflow:hidden;text-overflow:ellipsis}@media(max-width:510px){.day :is(.coach-badge,.entry-badge){font-size:.51rem;padding:1px 2px}}
 </style>
 </head>
 <body>
@@ -114,7 +114,8 @@
 <span><i class="swatch" style="background:var(--fixed)"></i>Formation verrouillée</span>
 <span><b class="coach-badge">Visio LC</b> Visio Learning Coach</span>
 <span><i class="swatch" style="background:var(--quiet)"></i>Repos / férié</span>
-<span><i class="swatch" style="background:#28755c"></i>Rentrée / fin de formation</span>
+<span><b class="entry-badge">Rentrée</b></span>
+<span><i class="swatch" style="background:#28755c"></i>Fin de formation</span>
 <span class="move-legend" hidden><i class="swatch source"></i>Jour à déplacer</span>
 <span class="move-legend" hidden><i class="swatch destination"></i>Nouvelle date proposée</span>
 </div>
@@ -231,7 +232,7 @@ function reserved(date,exclude){
   });
 }
 const eventNames = {
-  entry:["Rentrée","end"],end:["Fin de formation","end"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
+  entry:["Rentrée","fixed"],end:["Fin de formation","end"],training:["Formation","training"],fixed:["Formation fixe","fixed"],
   absence:["Formation · Absence","training"],validated:["Assiduité validée","fixed"],
   holiday:["Jour férié","quiet"],weekend:["Repos","quiet"],outside:["Hors formation","quiet"],company:["Entreprise","company"]
 };
@@ -386,7 +387,8 @@ function drawCalendar(){
   const offset = (weekday(first)+6)%7;
   const cells = Array.from({length:offset},()=>'<span class="no-day" aria-hidden="true"></span>');
   for(let date=first;monthOf(date)===view.month;date=addDays(date,1)){
-    const [name, style] = eventNames[typeOn(date,days)];
+    const type = typeOn(date,days);
+    const [name, style] = eventNames[type];
     const hasVisio = hasCoach(date);
     const isFrom = removed.includes(date) || (previewDays && days.has(date) && !previewDays.has(date));
     const isTo = added.includes(date) || (previewDays && !days.has(date) && previewDays.has(date));
@@ -399,11 +401,12 @@ function drawCalendar(){
     const reasons = flagged.get(date);
     const title = cap(dateName(date,true))+" · "+label+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
     const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
-    const lock = ["fixed","validated","entry","end"].includes(typeOn(date,days)) && !isFrom && !isTo;
+    const lock = ["fixed","validated","entry","end"].includes(type) && !isFrom && !isTo;
     const classes = "day "+style+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
     const marker = reasons?'<span class="review-marker" aria-hidden="true">!</span>':lock?'<span class="date-icon" aria-hidden="true">🔒</span>':"";
+    const entryBadge = type==="entry"?'<span class="entry-badge" aria-hidden="true">Rentrée</span>':"";
     const tag = hasVisio?'<span class="coach-badge" aria-hidden="true">Visio LC</span>':pendingDate&&!isFrom&&!isTo?'<span class="day-tag">En attente</span>':"";
-    cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+title+'"'+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+title+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+tag+'</button>');
+    cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+title+'"'+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+title+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+entryBadge+tag+'</button>');
   }
   while(cells.length%7) cells.push('<span class="no-day" aria-hidden="true"></span>');
   $("days").innerHTML = cells.join("");
