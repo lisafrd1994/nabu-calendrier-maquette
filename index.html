@@ -612,15 +612,14 @@ function handleDay(date){
     return;
   }
   if(view.mode==="idle"){
-    const problem = sourceError(date,days);
-    if(problem){
-      view.selected = date;
-      drawCalendar();drawSide();
-      if(days.has(date))feedback(problem,"warn",date);
-      else feedback();
-      return;
-    }
-    transition("move");
+    view.selected = date;
+    const problem = days.has(date) ? sourceError(date,days) : "";
+    drawCalendar();
+    drawSide();
+    if(problem)feedback(problem,"warn",date);
+    else feedback();
+    $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
+    return;
   }
   const isTraining = days.has(date);
   const selection = view.removed.includes(date) ? view.removed : view.added.includes(date) ? view.added : isTraining ? view.removed : view.added;
