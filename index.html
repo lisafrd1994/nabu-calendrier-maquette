@@ -149,7 +149,6 @@ const firstWeekEnd = addDays(trainingStart,7-(weekday(trainingStart)+6)%7);
 const trainingEnd = "2027-10-29";
 const defenseMonth = monthOf(trainingEnd);
 const minimumMonthlyTrainingDays = 2;
-const monthBeforeDefense = "2027-09";
 const quota = 20;
 const weekdays = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"];
 const holidays = new Set(["2026-11-11","2026-12-25","2027-01-01","2027-03-29","2027-05-01","2027-05-06","2027-05-08","2027-07-14","2027-08-15","2027-11-01","2027-11-11"]);
@@ -161,7 +160,6 @@ const validatedDay = "2026-11-23";
 const storageKey = "nabu-calendar-demo-v1";
 const statusText = {pending:"En attente",applied:"Appliquée",refused:"Refusée",withdrawn:"Retirée"};
 const seed = () => ({requests:[
-  {id:"demo-pending",type:"move",status:"pending",pairs:[{from:"2026-12-17",to:"2026-12-18"}],reason:"Besoin de présence en entreprise le jeudi.",review:"Suivi pédagogique signalé au dépôt."},
   {id:"demo-applied",type:"move",status:"applied",pairs:[{from:"2026-11-19",to:"2026-11-20"}],decision:"Acceptation automatique"},
   {id:"demo-refused",type:"move",status:"refused",pairs:[{from:"2027-01-07",to:"2027-01-08"}],decision:"Refus du coordinateur pédagogique",response:"Le déplacement ne correspond pas au rythme convenu pour cette semaine."},
   {id:"demo-withdrawn",type:"move",status:"withdrawn",pairs:[{from:"2027-02-04",to:"2027-02-05"}],decision:"Demande retirée par le maître d’apprentissage"}
@@ -343,19 +341,6 @@ function rhythmPlan(draft, exclude, current=published()){
   };
   return {baseline,proposed,difference,problem,calendarChange};
 }
-function reviewDetails({removed,added}, days){
-  const details = new Map();
-  for(const date of [...removed,...added]){
-    const reasons = [];
-    if(removed.includes(date)&&date<demoDay&&days.get(date)!=="absence") reasons.push("Modification d’une journée passée");
-    if(monthOf(date)===monthBeforeDefense) reasons.push("Mois précédant la soutenance");
-    if(reasons.length)details.set(date,reasons);
-  }
-  return details;
-}
-function reviewReason(dates, days){
-  return [...new Set([...reviewDetails(dates,days).values()].flat())].join(" · ");
-}
 function issueFor({removed,added}, exclude){
   if(!removed.length || removed.length!==added.length) return "Sélectionnez autant de jours à retirer que de nouvelles dates.";
   const available=remaining(exclude);
@@ -409,7 +394,7 @@ function drawCalendar(){
   const draftPlan = view.mode==="rhythm" && view.rhythm.day!==effectiveDay(view.rhythm.effect || demoDay) ? rhythmPlan(view.rhythm,view.editing,days) : null;
   const previewDays = draftPlan?.proposed ?? (preview?.type==="rhythm" ? published([preview,...appliedRequests()]) : null);
   const {removed,added} = preview ? datesOf(preview) : view;
-  const flagged = flagsForRequest(preview,days);
+  const flagged = flagsForRequest(preview);
   for(const item of document.querySelectorAll(".move-legend"))item.hidden=!(view.mode==="move" || removed.length || added.length || previewDays);
   $("month-title").textContent = cap(monthName(view.month));
   const lesson = view.mode==="move"?"Cliquez sur les jours de formation à retirer et sur les nouvelles dates. Recliquez pour désélectionner.":
@@ -488,7 +473,6 @@ function summaryCard(){
 function movementPanel(){
   const delta = view.removed.length-view.added.length;
   const balanced = view.removed.length>0 && delta===0;
-  const rule = reviewReason(view,published());
   const problem = balanced ? issueFor(view,view.editing) : "";
   const guidance = delta>0 ? "Il reste "+delta+" nouvelle(s) date(s) à choisir." :
     delta<0 ? "Il reste "+(-delta)+" jour(s) de formation à retirer." :
@@ -496,16 +480,16 @@ function movementPanel(){
   return '<h2>'+(view.editing?"Modifier le déplacement":"Déplacer des jours de formation")+'</h2>'+
     '<div class="info-box" role="status">'+view.removed.length+' à retirer · '+view.added.length+' à ajouter<br>'+guidance+'</div>'+
     (view.removed.length||view.added.length?dateGroups(view):"")+
-    (problem?'<div class="info-box warn">'+esc(problem)+'</div>':balanced&&rule?'<div class="info-box warn">Validation du coordinateur nécessaire. '+esc(rule)+'.</div>':"")+
+    (problem?'<div class="info-box warn">'+esc(problem)+'</div>':"")+
     '<label class="field">Motif (facultatif)<textarea id="move-reason" rows="2">'+esc(view.reason)+'</textarea></label>'+
-    '<div class="actions"><button class="btn primary" data-action="submit-move" '+(!balanced||problem?"disabled":"")+'>'+(view.editing?"Enregistrer la modification":rule?"Envoyer pour validation":"Confirmer")+'</button><button class="btn plain" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div>';
+    '<div class="actions"><button class="btn primary" data-action="submit-move" '+(!balanced||problem?"disabled":"")+'>'+(view.editing?"Enregistrer la modification":"Confirmer")+'</button><button class="btn plain" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div>';
 }
 function rhythmPanel(){
   const draft = view.rhythm;
   return '<h2>Changer le jour habituel</h2><p class="muted">Jour actuel · <b>'+weekdays[effectiveDay(demoDay)]+'</b></p>'+
     '<form id="rhythm-form"><label class="field">Nouveau jour<select name="day" required><option value="">Choisir un jour</option>'+weekdays.slice(1,6).map((d,i)=>'<option value="'+(i+1)+'"'+(draft.day===i+1?' selected':'')+'>'+cap(d)+'</option>').join("")+'</select></label>'+
     '<label class="field">Date de prise d’effet souhaitée<input type="date" name="effect" min="'+demoDay+'" max="'+addDays(defenseMonth+"-01",-1)+'" value="'+esc(draft.effect)+'" required></label><label class="field">Motif de la demande (facultatif)<textarea name="reason" rows="2">'+esc(draft.reason)+'</textarea></label>'+
-    '<div id="rhythm-status" aria-live="polite"></div><div class="info-box">Votre coordinateur pédagogique valide le changement. Les dates en vigueur s’appliquent jusque-là.</div><div class="actions"><button class="btn primary" id="submit-rhythm" type="submit" disabled>'+(view.editing?"Enregistrer la modification":"Envoyer pour validation")+'</button><button class="btn plain" type="button" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div></form>';
+    '<div id="rhythm-status" aria-live="polite"></div><div class="actions"><button class="btn primary" id="submit-rhythm" type="submit" disabled>'+(view.editing?"Enregistrer la modification":"Confirmer le changement")+'</button><button class="btn plain" type="button" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div></form>';
 }
 function drawRhythmStatus(plan=rhythmPlan(view.rhythm,view.editing)){
   const status=$("rhythm-status");
@@ -540,17 +524,13 @@ function adjustRhythm(date){
   drawRhythmStatus();
   $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
 }
-function flagsForRequest(request, days){
-  if(request?.type!=="move")return new Map();
-  const dates = datesOf(request);
-  const flags = reviewDetails(dates,days);
-  if(!flags.size&&request.review){
-    for(const date of [...dates.removed,...dates.added])flags.set(date,[request.review]);
-  }
-  return flags;
+function flagsForRequest(request){
+  if(request?.type!=="move" || !request.review)return new Map();
+  const {removed,added} = datesOf(request);
+  return new Map([...removed,...added].map(date=>[date,[request.review]]));
 }
 function requestReview(r){
-  const flags = [...flagsForRequest(r,published())].sort(([a],[b])=>a.localeCompare(b));
+  const flags = [...flagsForRequest(r)].sort(([a],[b])=>a.localeCompare(b));
   if(!flags.length)return '<p class="summary-row"><b>Pourquoi une validation ?</b>'+esc(r.review)+'</p>';
   const {removed}=datesOf(r);
   return '<section class="review-dates"><h3>Dates à vérifier</h3><ul>'+flags.map(([date,reasons])=>
@@ -639,12 +619,26 @@ function handleDay(date){
   render();
   $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
 }
-function insertRequest(data){
-  const request = {id:"request-"+(++model.lastId),...data};
+function applyRequest(data){
+  let request;
+  if(view.editing){
+    request = pending().find(r=>r.id===view.editing);
+    if(!request){feedback("Cette demande a déjà été traitée.");return;}
+    Object.assign(request,data);
+    delete request.pairs;
+    delete request.review;
+    model.requests.splice(model.requests.indexOf(request),1);
+  }else{
+    request = {id:"request-"+(++model.lastId),...data};
+  }
   model.requests.unshift(request);
+  request.status = "applied";
+  request.decision = "Acceptation automatique";
   save();
   openRequest(request);
-  feedback(request.status==="pending"?"Demande transmise au coordinateur pédagogique. Suivez le calendrier actuel.":(datesOf(request).removed.length>1?"Déplacements confirmés. Le calendrier a été mis à jour.":"Déplacement confirmé. Le calendrier a été mis à jour."),request.status==="pending"?"":"success");
+  const message = request.type==="rhythm" ? "Changement du jour habituel confirmé." :
+    datesOf(request).removed.length>1 ? "Déplacements confirmés." : "Déplacement confirmé.";
+  feedback(message+" Le calendrier a été mis à jour.","success");
 }
 function openEditor(request){
   transition(request.type==="move"?"move":"rhythm");
@@ -665,22 +659,10 @@ function openEditor(request){
   heading?.setAttribute("tabindex","-1");
   heading?.focus();
 }
-function saveEdit(data){
-  const request = pending().find(r=>r.id===view.editing);
-  if(!request){feedback("Cette demande a déjà été traitée.");return;}
-  Object.assign(request,data);
-  delete request.pairs;
-  save();
-  openRequest(request);
-  feedback("La demande a été modifiée. Elle reste en attente de validation.","success");
-}
 function submitMove(){
   const problem = issueFor(view,view.editing);
   if(problem){feedback(problem);return;}
-  const review = reviewReason(view,published());
-  const dates = {removed:[...view.removed],added:[...view.added],reason:view.reason.trim()};
-  if(view.editing)saveEdit({...dates,review:review || "Demande modifiée par le maître d’apprentissage"});
-  else insertRequest({type:"move",...dates,review,status:review?"pending":"applied",decision:review?"":"Acceptation automatique"});
+  applyRequest({type:"move",removed:[...view.removed],added:[...view.added],reason:view.reason.trim()});
 }
 function completeRequest(status,response=""){
   const request = model.requests.find(r=>r.id===view.request);
@@ -841,9 +823,7 @@ document.addEventListener("submit", event=>{
   const adjustments=view.rhythm.adjustments;
   const plan=rhythmPlan({day,effect,adjustments},view.editing);
   if(!plan||plan.difference!==0||plan.problem){feedback(plan?.problem || "Équilibrez le calendrier avant d’envoyer la demande.");return;}
-  const rhythm={oldDay,day,effect,reason,adjustments,calendarChange:plan.calendarChange,review:"Changement durable du jour de formation hebdomadaire"};
-  if(view.editing)saveEdit(rhythm);
-  else insertRequest({type:"rhythm",...rhythm,status:"pending"});
+  applyRequest({type:"rhythm",oldDay,day,effect,reason,adjustments,calendarChange:plan.calendarChange});
 });
 $("role").addEventListener("change",event=>{
   view.role = event.target.value;
