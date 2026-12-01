@@ -349,7 +349,6 @@ function reviewDetails({removed,added}, days){
     const reasons = [];
     if(removed.includes(date)&&date<demoDay&&days.get(date)!=="absence") reasons.push("Modification d’une journée passée");
     if(monthOf(date)===monthBeforeDefense) reasons.push("Mois précédant la soutenance");
-    if(date>=demoDay&&date<addDays(demoDay,2)) reasons.push("Date à moins de 48 heures");
     if(reasons.length)details.set(date,reasons);
   }
   return details;
