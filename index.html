@@ -68,6 +68,7 @@
 .calendar-event{display:block;width:100%;min-width:0;padding:2px 4px;border-left:3px solid;border-radius:4px;background:#fff;color:#202b40;font-size:.7rem;font-weight:700;line-height:1.25;overflow-wrap:anywhere;hyphens:auto}.calendar-event.coach{border-color:#744096;background:#f7edff}.calendar-event.entry{border-color:#a34741;background:#fff4f1}.calendar-event.cp{border-color:#167c81;background:#e5f7f7}.calendar-event.xpe{border-color:#ab4a15;background:#fff0e2}.day .calendar-event+.calendar-event{margin-top:1px}.day-events{display:grid;gap:4px;margin:6px 0 0;padding:0;list-style:none}
 @media(max-width:820px){.calendar-event{font-size:.63rem;padding:1px 3px}}@media(max-width:510px){.calendar-event{padding:1px 2px;border-left-width:2px;font-size:.57rem}}
 .date-block{margin:8px 12px}.day.unavailable{cursor:not-allowed}.day.unavailable:not(.has-lock)::after{content:"×";position:absolute;right:6px;top:3px;font-weight:800;font-size:.85rem;color:inherit}
+.validation-message+.validation-message{margin-top:5px}.queue-validation{margin-top:4px;color:#684717}.queue-validation .validation-message{margin-bottom:2px}.validation-message:last-child{margin-bottom:0}
 </style>
 </head>
 <body>
@@ -357,6 +358,38 @@ function issueFor({removed,added}, exclude){
   const finalDates = new Set([...days.keys()].filter(d=>!removed.includes(d)).concat(added));
   return monthlyMinimumError(finalDates,new Set(removed.map(monthOf)));
 }
+function validationReasons(request){
+  const {removed,added} = request.calendarChange ?? datesOf(request);
+  const reasons = [];
+  if(request.type==="rhythm"){
+    const change=weekdays[request.oldDay]+" → "+weekdays[request.day];
+    reasons.push({
+      ma:"Votre demande de changement du jour de formation hebdomadaire a été transmise à votre coordinateur pédagogique. Vous avez demandé de passer du "+weekdays[request.oldDay]+" au "+weekdays[request.day]+" à partir du "+dateName(request.effect,true)+".",
+      cp:"Changement du jour de formation hebdomadaire · "+change+".",
+      detail:"Changement du jour de formation hebdomadaire",
+      dates:[]
+    });
+  }
+  const coachDates=removed.filter(hasCoach);
+  if(coachDates.length)reasons.push({
+    ma:"Une visio avec le Learning Coach est prévue sur l’une des journées à déplacer. Votre demande est transmise au coordinateur pédagogique pour validation.",
+    cp:"Visio avec le Learning Coach prévue sur "+coachDates.length+" des jours à déplacer.",
+    detail:"Visio avec le Learning Coach prévue",
+    dates:coachDates
+  });
+  const previousMonth=monthOf(addDays(defenseMonth+"-01",-1));
+  const affected=[...removed,...added].filter(date=>monthOf(date)===previousMonth);
+  if(affected.length)reasons.push({
+    ma:"Votre demande concerne le mois précédant la soutenance. Elle doit être validée par le coordinateur pédagogique afin de préserver le temps de préparation aux examens.",
+    cp:"Mois précédant la soutenance concerné par la demande.",
+    detail:"Mois précédant la soutenance",
+    dates:affected
+  });
+  return reasons;
+}
+function validationMarkup(messages){
+  return messages.map(message=>'<p class="validation-message">'+esc(message)+'</p>').join("");
+}
 function requestTitle(r){return r.type==="rhythm"?"Changement du jour habituel":"Déplacement de formation";}
 function dateGroups({removed,added}, newLabel="Nouvelles dates"){
   const group=(label, dates)=>'<div><strong>'+label+'</strong><ul>'+([...dates].sort().map(d=>'<li>'+cap(dateName(d,true))+'</li>').join("")||'<li>—</li>')+'</ul></div>';
@@ -465,7 +498,9 @@ function drawRequests(){
     '<div>'+badge(r)+'</div>';
   const refusalEditor = r => cp && r.status==="pending" && view.request===r.id && view.refusing ?
     '<form id="refuse-form" class="refusal-editor"><label class="field">Motif du refus (obligatoire)<textarea name="reason" required rows="2" aria-describedby="refusal-help refusal-error"></textarea></label><p class="muted small" id="refusal-help">Le motif sera communiqué au maître d’apprentissage et à l’apprenti.</p><p class="small" id="refusal-error" role="alert"></p><div class="actions"><button type="submit" class="btn danger">Confirmer le refus</button><button class="btn plain" type="button" data-action="cancel-refuse">Annuler</button></div></form>' : "";
-  $("request-list").innerHTML = rows.length ? rows.map(r=>'<article class="request"><div><button type="button" class="text-btn" data-action="request" data-id="'+r.id+'">'+requestTitle(r)+'</button><p class="muted">'+esc(describe(r))+'</p></div>'+actions(r)+refusalEditor(r)+'</article>').join("") : '<p class="muted" style="padding:12px 0">Aucune demande '+(view.tab==="pending"?"en cours.":"dans l’historique.")+'</p>';
+  const alerts = r => cp && r.status==="pending" && r.validations?.length ?
+    '<div class="queue-validation">'+validationMarkup(r.validations.map(reason=>reason.cp))+'</div>' : "";
+  $("request-list").innerHTML = rows.length ? rows.map(r=>'<article class="request"><div><button type="button" class="text-btn" data-action="request" data-id="'+r.id+'">'+requestTitle(r)+'</button><p class="muted">'+esc(describe(r))+'</p>'+alerts(r)+'</div>'+actions(r)+refusalEditor(r)+'</article>').join("") : '<p class="muted" style="padding:12px 0">Aucune demande '+(view.tab==="pending"?"en cours.":"dans l’historique.")+'</p>';
 }
 function summaryCard(){
   return '<section class="card side-card"><h2>Repères du parcours</h2><div class="summary"><div class="summary-row"><b>Jour habituel</b>'+cap(weekdays[effectiveDay(demoDay)])+'</div><div class="summary-row"><b>Période de formation</b>Du 10 nov. 2026 au 29 oct. 2027</div><div class="summary-row"><b>Mois de soutenance</b>Octobre 2027</div><div class="summary-row"><b>Contrat</b>Du 1 nov. 2026 au 31 oct. 2027</div></div><div class="actions"><button class="btn plain" data-action="show-pending">Voir les demandes en cours</button></div></section>';
@@ -474,22 +509,24 @@ function movementPanel(){
   const delta = view.removed.length-view.added.length;
   const balanced = view.removed.length>0 && delta===0;
   const problem = balanced ? issueFor(view,view.editing) : "";
+  const validations = balanced && !problem ? validationReasons({type:"move",...view}) : [];
   const guidance = delta>0 ? "Il reste "+delta+" nouvelle(s) date(s) à choisir." :
     delta<0 ? "Il reste "+(-delta)+" jour(s) de formation à retirer." :
     balanced ? "Sélection équilibrée. Vous pouvez continuer ou confirmer." : "Sélectionnez les dates directement dans le calendrier.";
   return '<h2>'+(view.editing?"Modifier le déplacement":"Déplacer des jours de formation")+'</h2>'+
     '<div class="info-box" role="status">'+view.removed.length+' à retirer · '+view.added.length+' à ajouter<br>'+guidance+'</div>'+
     (view.removed.length||view.added.length?dateGroups(view):"")+
-    (problem?'<div class="info-box warn">'+esc(problem)+'</div>':"")+
+    (problem?'<div class="info-box warn">'+esc(problem)+'</div>':validations.length?
+      '<div class="info-box warn">'+validationMarkup(validations.map(reason=>reason.ma.replace("Votre demande est transmise","Votre demande sera transmise")))+'</div>':"")+
     '<label class="field">Motif (facultatif)<textarea id="move-reason" rows="2">'+esc(view.reason)+'</textarea></label>'+
-    '<div class="actions"><button class="btn primary" data-action="submit-move" '+(!balanced||problem?"disabled":"")+'>'+(view.editing?"Enregistrer la modification":"Confirmer")+'</button><button class="btn plain" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div>';
+    '<div class="actions"><button class="btn primary" data-action="submit-move" '+(!balanced||problem?"disabled":"")+'>'+(validations.length?"Envoyer pour validation":view.editing?"Enregistrer la modification":"Confirmer")+'</button><button class="btn plain" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div>';
 }
 function rhythmPanel(){
   const draft = view.rhythm;
   return '<h2>Changer le jour habituel</h2><p class="muted">Jour actuel · <b>'+weekdays[effectiveDay(demoDay)]+'</b></p>'+
     '<form id="rhythm-form"><label class="field">Nouveau jour<select name="day" required><option value="">Choisir un jour</option>'+weekdays.slice(1,6).map((d,i)=>'<option value="'+(i+1)+'"'+(draft.day===i+1?' selected':'')+'>'+cap(d)+'</option>').join("")+'</select></label>'+
     '<label class="field">Date de prise d’effet souhaitée<input type="date" name="effect" min="'+demoDay+'" max="'+addDays(defenseMonth+"-01",-1)+'" value="'+esc(draft.effect)+'" required></label><label class="field">Motif de la demande (facultatif)<textarea name="reason" rows="2">'+esc(draft.reason)+'</textarea></label>'+
-    '<div id="rhythm-status" aria-live="polite"></div><div class="actions"><button class="btn primary" id="submit-rhythm" type="submit" disabled>'+(view.editing?"Enregistrer la modification":"Confirmer le changement")+'</button><button class="btn plain" type="button" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div></form>';
+    '<div id="rhythm-status" aria-live="polite"></div><div class="actions"><button class="btn primary" id="submit-rhythm" type="submit" disabled>'+"Envoyer pour validation"+'</button><button class="btn plain" type="button" data-action="cancel">'+(view.editing?"Quitter la modification":"Annuler")+'</button></div></form>';
 }
 function drawRhythmStatus(plan=rhythmPlan(view.rhythm,view.editing)){
   const status=$("rhythm-status");
@@ -503,7 +540,8 @@ function drawRhythmStatus(plan=rhythmPlan(view.rhythm,view.editing)){
   const message=delta?(delta<0?"Ajoutez ":"Enlevez ")+count+" jour"+(count===1?"":"s")+" de formation pour conserver le nombre de jours de formation prévus au contrat.":
     "Le nombre de jours de formation prévus au contrat est conservé.";
   status.innerHTML='<div class="info-box '+(delta||plan.problem?"warn":"success")+'">'+message+
-    (plan.problem?'<p>'+esc(plan.problem)+'</p>':"")+'<p>Calendrier en vigueur · '+(plan.proposed.size-delta)+' jours<br>Prévisionnel · '+plan.proposed.size+' jours</p></div>';
+    (plan.problem?'<p>'+esc(plan.problem)+'</p>':"")+'<p>Calendrier en vigueur · '+(plan.proposed.size-delta)+' jours<br>Prévisionnel · '+plan.proposed.size+' jours</p></div>'+
+    (!delta&&!plan.problem?'<p class="muted">Le changement du jour habituel sera soumis à la validation du coordinateur pédagogique.</p>':"");
 }
 function adjustRhythm(date){
   const draft=view.rhythm;
@@ -525,15 +563,26 @@ function adjustRhythm(date){
   $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
 }
 function flagsForRequest(request){
-  if(request?.type!=="move" || !request.review)return new Map();
-  const {removed,added} = datesOf(request);
-  return new Map([...removed,...added].map(date=>[date,[request.review]]));
+  const flags=new Map();
+  for(const reason of request?.validations ?? []){
+    for(const date of reason.dates){
+      if(!flags.has(date))flags.set(date,[]);
+      flags.get(date).push(reason.detail);
+    }
+  }
+  if(request?.type==="move" && !request.validations && request.review){
+    const {removed,added} = datesOf(request);
+    for(const date of [...removed,...added])flags.set(date,[request.review]);
+  }
+  return flags;
 }
 function requestReview(r){
   const flags = [...flagsForRequest(r)].sort(([a],[b])=>a.localeCompare(b));
-  if(!flags.length)return '<p class="summary-row"><b>Pourquoi une validation ?</b>'+esc(r.review)+'</p>';
-  const {removed}=datesOf(r);
-  return '<section class="review-dates"><h3>Dates à vérifier</h3><ul>'+flags.map(([date,reasons])=>
+  const messages = r.validations?.map(reason=>reason.cp) ?? (r.review?[r.review]:[]);
+  const explanation = messages.length?'<div class="summary-row"><b>Pourquoi une validation ?</b>'+validationMarkup(messages)+'</div>':"";
+  if(!flags.length)return explanation;
+  const {removed}=r.calendarChange ?? datesOf(r);
+  return explanation+'<section class="review-dates"><h3>Dates à vérifier</h3><ul>'+flags.map(([date,reasons])=>
     '<li><button class="text-btn" data-action="focus-review-date" data-id="'+date+'">'+cap(dateName(date,true))+'</button><p>'+
     (removed.includes(date)?"Retrait":"Ajout")+' · '+esc(reasons.join(" · "))+'</p></li>').join("")+'</ul></section>';
 }
@@ -543,7 +592,10 @@ function requestPanel(r){
     (r.reason?'<p class="summary-row"><b>Motif de la demande</b>'+esc(r.reason)+'</p>':"")+
     (r.decision?'<p class="summary-row"><b>Décision</b>'+esc(r.decision)+'</p>':"")+
     (r.response?'<p class="summary-row"><b>Motif communiqué</b>'+esc(r.response)+'</p>':"")+
-    (r.status==="pending"?'<div class="info-box warn">Les dates du calendrier en vigueur restent applicables.</div>':"")+
+    (r.status==="pending"?'<div class="info-box warn">'+(view.role==="ma"?
+      validationMarkup((r.validations ?? []).map(reason=>reason.ma)):"")+
+      '<p>Les dates du calendrier en vigueur restent applicables jusqu’à la décision.</p>'+
+      (view.role==="ma"&&r.type==="rhythm"?'<p>Vous serez informé dès que votre demande aura été traitée.</p>':"")+'</div>':"")+
     (r.status==="pending"&&view.role==="cp"?requestReview(r):"");
 }
 function drawSide(){
@@ -619,7 +671,8 @@ function handleDay(date){
   render();
   $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
 }
-function applyRequest(data){
+function submitRequest(data){
+  const validations = validationReasons(data);
   let request;
   if(view.editing){
     request = pending().find(r=>r.id===view.editing);
@@ -632,12 +685,16 @@ function applyRequest(data){
     request = {id:"request-"+(++model.lastId),...data};
   }
   model.requests.unshift(request);
-  request.status = "applied";
-  request.decision = "Acceptation automatique";
+  request.validations = validations;
+  request.status = validations.length?"pending":"applied";
+  request.decision = validations.length?"":"Acceptation automatique";
   save();
   openRequest(request);
-  const message = request.type==="rhythm" ? "Changement du jour habituel confirmé." :
-    datesOf(request).removed.length>1 ? "Déplacements confirmés." : "Déplacement confirmé.";
+  if(validations.length){
+    feedback("Demande transmise au coordinateur pédagogique pour validation.");
+    return;
+  }
+  const message = datesOf(request).removed.length>1 ? "Déplacements confirmés." : "Déplacement confirmé.";
   feedback(message+" Le calendrier a été mis à jour.","success");
 }
 function openEditor(request){
@@ -662,7 +719,7 @@ function openEditor(request){
 function submitMove(){
   const problem = issueFor(view,view.editing);
   if(problem){feedback(problem);return;}
-  applyRequest({type:"move",removed:[...view.removed],added:[...view.added],reason:view.reason.trim()});
+  submitRequest({type:"move",removed:[...view.removed],added:[...view.added],reason:view.reason.trim()});
 }
 function completeRequest(status,response=""){
   const request = model.requests.find(r=>r.id===view.request);
@@ -823,7 +880,7 @@ document.addEventListener("submit", event=>{
   const adjustments=view.rhythm.adjustments;
   const plan=rhythmPlan({day,effect,adjustments},view.editing);
   if(!plan||plan.difference!==0||plan.problem){feedback(plan?.problem || "Équilibrez le calendrier avant d’envoyer la demande.");return;}
-  applyRequest({type:"rhythm",oldDay,day,effect,reason,adjustments,calendarChange:plan.calendarChange});
+  submitRequest({type:"rhythm",oldDay,day,effect,reason,adjustments,calendarChange:plan.calendarChange});
 });
 $("role").addEventListener("change",event=>{
   view.role = event.target.value;
