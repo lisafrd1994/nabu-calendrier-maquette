@@ -107,7 +107,7 @@
 <main class="content">
 <div class="hero">
 <div><p class="eyebrow">Camille Martin · Bachelor Communication</p><h1>Calendrier de formation</h1><p class="muted">Consultez les journées prévues et suivez les demandes de modification.</p></div>
-<div class="actions" id="hero-actions"></div>
+<div><div class="actions" id="hero-actions"></div><p id="credit-help" class="muted small" hidden></p></div>
 </div>
 <div class="info-box alert" id="notice" role="status" tabindex="-1"></div>
 <section class="metrics card" id="metrics" aria-label="Repères du calendrier"></section>
@@ -159,7 +159,10 @@ const firstWeekEnd = addDays(trainingStart,7-(weekday(trainingStart)+6)%7);
 const trainingEnd = "2027-10-29";
 const defenseMonth = monthOf(trainingEnd);
 const minimumMonthlyTrainingDays = 2;
-const quota = 20;
+const contractMonths = 12;
+const baseQuota = Math.round(contractMonths*20/12);
+const extensionDays = 10;
+const coachBlockMessage = "Une visio avec le Learning Coach est prévue ce jour-là, veuillez choisir un autre jour.";
 const weekdays = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"];
 const holidays = new Set(["2026-11-11","2026-12-25","2027-01-01","2027-03-29","2027-05-01","2027-05-06","2027-05-08","2027-07-14","2027-08-15","2027-11-01","2027-11-11"]);
 const fixedDays = new Set(["2026-12-14","2026-12-15","2027-03-19","2027-04-23","2027-05-25","2027-09-28"]);
@@ -254,8 +257,11 @@ function pending(exclude){
 function moveDays(requests){
   return requests.reduce((total,request)=>total+(request.type==="move"?datesOf(request).removed.length:0),0);
 }
+function totalQuota(){
+  return baseQuota + (model.creditExtensions ?? 0)*extensionDays;
+}
 function remaining(exclude){
-  return Math.max(0,quota-moveDays(appliedRequests())-moveDays(pending(exclude)));
+  return Math.max(0,totalQuota()-moveDays(appliedRequests())-moveDays(pending(exclude)));
 }
 function reserved(date,exclude){
   return pending(exclude).some(r=>{
@@ -275,6 +281,7 @@ function typeOn(date, days){
   return inside(date) ? "company" : "outside";
 }
 function sourceError(date, days, exclude){
+  if(hasCoach(date))return coachBlockMessage;
   const type = days.get(date);
   if(type==="entry") return "La journée de rentrée est verrouillée.";
   if(type==="end") return "Cette journée marque la fin de la formation et sa date ne peut pas être modifiée.";
@@ -285,6 +292,7 @@ function sourceError(date, days, exclude){
   return "";
 }
 function targetError(date, days, exclude){
+  if(hasCoach(date))return coachBlockMessage;
   if(date>trainingEnd) return "La date choisie se situe après la fin de la formation. Choisissez une date comprise dans la période de formation.";
   if(date<trainingStart) return "Choisissez une date comprise dans la période de formation.";
   if(inEntryWeek(date)) return "La rentrée est le seul jour de formation prévu cette semaine. Choisissez une date à partir de la semaine suivante.";
@@ -308,6 +316,7 @@ function monthlyMinimumError(dates, checkedMonths){
   return "";
 }
 function quotaError(available){
+  const quota=totalQuota();
   return "Cette demande dépasserait la limite de "+quota+" jours de formation modifiables. Vous avez déjà utilisé ou réservé "+(quota-available)+" jours sur "+quota+".";
 }
 function rhythmPlan(draft, exclude, current=published()){
@@ -321,7 +330,7 @@ function rhythmPlan(draft, exclude, current=published()){
   }
   const baseline = new Map(current);
   for(let date=draft.effect;monthOf(date)<defenseMonth;date=addDays(date,1)){
-    if(exceptions.has(date)||reserved(date,exclude)||!workday(date))continue;
+    if(hasCoach(date)||exceptions.has(date)||reserved(date,exclude)||!workday(date))continue;
     const oldDay=effectiveDay(date,requests);
     const newDay=effectiveDay(date,plannedRhythms);
     if(oldDay===newDay)continue;
@@ -379,13 +388,6 @@ function validationReasons(request){
       dates:[]
     });
   }
-  const coachDates=removed.filter(hasCoach);
-  if(coachDates.length)reasons.push({
-    ma:"Une visio avec le Learning Coach est prévue sur l’une des journées à déplacer. Votre demande est transmise au coordinateur pédagogique pour validation.",
-    cp:"Visio avec le Learning Coach prévue sur "+coachDates.length+" des jours à déplacer.",
-    detail:"Visio avec le Learning Coach prévue",
-    dates:coachDates
-  });
   const previousMonth=monthOf(addDays(defenseMonth+"-01",-1));
   const affected=[...removed,...added].filter(date=>monthOf(date)===previousMonth);
   if(affected.length)reasons.push({
@@ -478,8 +480,8 @@ function drawCalendar(){
       const reasons = flagged.get(date);
       const title = cap(dateName(date,true))+" · "+[label,...eventLabels].join(" · ")+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
       const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
-      const lock = ["fixed","validated","entry","end"].includes(type) && !isFrom && !isTo;
-      const classes = "day "+style+(lock?" has-lock":"")+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
+      const lock = (hasCoach(date)||["fixed","validated","entry","end"].includes(type)) && !isFrom && !isTo;
+      const classes = "day "+(hasCoach(date)&&type==="training"?"fixed":style)+(lock?" has-lock":"")+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
       const marker = reasons?'<span class="review-marker" aria-hidden="true">!</span>':lock?'<span class="date-icon" aria-hidden="true">🔒</span>':"";
       const eventRows = events.map(([kind,text])=>'<span class="calendar-event '+kind+'" aria-hidden="true">'+esc(text)+'</span>').join("");
       const tag = pendingDate&&!isFrom&&!isTo?'<span class="day-tag">En attente</span>':"";
@@ -505,15 +507,19 @@ function drawSummary(){
   $("role-label").textContent=view.role==="cp"?"Coordinateur pédagogique":"Maître d’apprentissage";
   const rule = remaining();
   const held = moveDays(pending());
+  const creditHelp=$("credit-help");
+  creditHelp.hidden=view.role!=="cp";
+  creditHelp.textContent=rule>0?"La rallonge de 10 jours est disponible quand le solde atteint zéro.":"Solde épuisé. Vous pouvez ajouter 10 jours de déplacement.";
   const values = [
     ["▦","Jour habituel",cap(weekdays[effectiveDay(demoDay)]),"glyph-amber"],
-    ["↻","Déplacements restants",rule+" sur "+quota,"",held ? held+" en attente de validation" : ""],
+    ["↻","Déplacements restants",rule+" sur "+totalQuota(),"",held ? held+" en attente de validation" : ""],
     ["◷","Demandes en cours",String(pending().length),"glyph-green"]
   ];
   $("metrics").innerHTML = values.map(([icon,label,value,style,detail])=>'<div class="metric"><span class="glyph '+style+'" aria-hidden="true">'+icon+'</span><div><div class="metric-label">'+label+'</div><div class="metric-value">'+value+'</div>'+(detail?'<div class="metric-label">'+detail+'</div>':"")+'</div></div>').join("");
   $("hero-actions").innerHTML = view.role==="ma" ?
     '<button class="btn primary" data-action="start">Déplacer des jours de formation</button><button class="btn" data-action="rhythm">Changer le jour habituel</button>' :
-    '<button class="btn primary" data-action="show-pending">Voir les demandes à traiter</button>';
+    '<button class="btn primary" data-action="show-pending">Voir les demandes à traiter</button>'+
+    '<button class="btn" type="button" data-action="add-credit" aria-describedby="credit-help" '+(rule>0?"disabled":"")+'>Ajouter 10 jours</button>';
 }
 function drawRequests(){
   const cp = view.role==="cp";
@@ -686,7 +692,7 @@ function handleDay(date){
   }
   if(view.mode==="idle"){
     view.selected = date;
-    const problem = days.has(date) ? sourceError(date,days) : "";
+    const problem = days.has(date) || hasCoach(date) ? sourceError(date,days) : "";
     drawCalendar();
     drawSide();
     if(problem)feedback(problem,"warn",date);
@@ -811,6 +817,14 @@ document.addEventListener("click", event=>{
     button.setAttribute("aria-expanded",String(!compact));
     button.setAttribute("aria-label",compact?"Déplier la navigation":"Replier la navigation");
     button.textContent=compact?"›":"‹";
+    return;
+  }
+  if(action==="add-credit"){
+    if(view.role!=="cp" || remaining()!==0)return;
+    model.creditExtensions=(model.creditExtensions ?? 0)+1;
+    save();
+    drawSummary();
+    feedback("10 jours de déplacement ajoutés. Solde disponible · "+remaining()+" jours.","success");
     return;
   }
   if(action==="date"){handleDay(id); return;}
