@@ -84,7 +84,7 @@
 .absence-mode .day.is-absence-draft,.absence-mode .day.is-absence-drag{box-shadow:inset 0 0 0 3px #643599}
 .absence-mode .is-absence-draft .absence-strip{background:#fff;color:#643599;outline:1px solid #643599;outline-offset:-1px}
 .absence-period{padding:9px 10px;margin:9px 0;background:#f5eefb;border-radius:6px;color:#422462}
-.absence-list{list-style:none;padding:0;margin:6px 0 0}.absence-list li+li{border-top:1px solid var(--edge)}.absence-list .text-btn{display:block;padding:7px 0;text-align:left}.absence-list .small{display:block;font-weight:400}.absence-file{overflow-wrap:anywhere}.absence-file input{max-width:100%}
+.absence-list{list-style:none;padding:0;margin:6px 0 0}.absence-list li+li{border-top:1px solid var(--edge)}.absence-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 0}.absence-row .btn{min-height:29px;font-size:.78rem;padding:3px 8px}.absence-row .small{display:block}.absence-file{overflow-wrap:anywhere}.absence-file input{max-width:100%}
 #absence-form .actions{margin-top:11px}
 @media(max-width:510px){.absence-strip{font-size:.55rem;padding:1px 2px}}
 </style>
@@ -134,7 +134,7 @@
 <span><i class="swatch" style="background:var(--company)"></i>Entreprise</span>
 <span><i class="swatch" style="background:var(--fixed)"></i>Formation verrouillée</span>
 <span><i class="swatch" style="background:var(--quiet)"></i>Repos / férié</span>
-<span id="absence-legend" hidden><i class="swatch" style="background:#643599"></i>Absence</span>
+<span><i class="swatch" style="background:#643599"></i>Absence</span>
 <span class="move-legend" hidden><i class="swatch source"></i>Jour à déplacer</span>
 <span class="move-legend" hidden><i class="swatch destination"></i>Nouvelle date proposée</span>
 </div>
@@ -460,8 +460,7 @@ function drawCalendar(){
   for(const item of document.querySelectorAll(".move-legend"))item.hidden=!(view.mode==="move" || removed.length || added.length || previewDays);
   const fullCalendar = view.role==="cp";
   const selectingAbsence = fullCalendar && view.mode==="absence";
-  const entries = fullCalendar ? absences().filter(item=>!selectingAbsence || item.id!==view.absence.id) : [];
-  $("absence-legend").hidden=!fullCalendar;
+  const entries = absences().filter(item=>!selectingAbsence || item.id!==view.absence.id);
   $("days").classList.toggle("absence-mode",selectingAbsence);
   $("cal-controls").hidden=fullCalendar;
   $("weekdays").hidden=fullCalendar;
@@ -495,7 +494,8 @@ function drawCalendar(){
       const reasons = flagged.get(date);
       const absencesToday = entries.filter(item=>covers(item,date));
       const absenceDraft = selectingAbsence && covers(view.absence,date);
-      const absenceLabel = absenceDraft ? "Période sélectionnée" : absencesToday.length ? [...new Set(absencesToday.map(item=>item.reason))].join(" · ") : "";
+      const declaredAbsence = fullCalendar ? [...new Set(absencesToday.map(item=>item.reason))].join(" · ") : "Absence";
+      const absenceLabel = absenceDraft ? "Période sélectionnée" : absencesToday.length ? declaredAbsence : "";
       const band = absenceLabel ? '<span class="absence-strip" aria-hidden="true">'+esc(absenceLabel)+'</span>' : "";
       const title = cap(dateName(date,true))+" · "+[label,...eventLabels,...(absenceLabel?[absenceLabel]:[])].join(" · ")+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
       const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
@@ -705,10 +705,16 @@ function absencePanel(){
     (item.id?'<div class="actions"><button id="ask-absence-removal" class="btn danger" type="button" data-action="remove-absence">Retirer l’absence</button></div>'+
     '<div class="absence-period" id="absence-removal" hidden><p>Retirer cette absence du calendrier ?</p><div class="actions"><button id="confirm-absence-removal" class="btn danger" type="button" data-action="confirm-remove-absence">Confirmer le retrait</button><button class="btn" type="button" data-action="cancel-remove-absence">Conserver</button></div></div>':"")+'</form>';
 }
+function absenceRow(item, showDates=false){
+  return '<div class="absence-row"><div><strong>'+esc(item.reason)+'</strong>'+
+    (showDates?'<span class="small muted">'+esc(absenceDates(item))+'</span>':"")+
+    '</div><button type="button" class="btn" data-action="edit-absence" data-id="'+item.id+'" aria-label="Modifier l’absence · '+
+    esc(item.reason+' · '+absenceDates(item))+'">Modifier</button></div>';
+}
 function absenceList(){
   const entries=absences().slice().sort((a,b)=>a.start.localeCompare(b.start));
   return '<section class="card side-card"><h2>Absences déclarées</h2>'+
-    (entries.length?'<ul class="absence-list">'+entries.map(item=>'<li><button class="text-btn" data-action="edit-absence" data-id="'+item.id+'">'+esc(item.reason)+'<span class="small">'+esc(absenceDates(item))+'</span></button></li>').join("")+'</ul>':'<p class="muted small">Aucune absence déclarée dans la maquette.</p>')+'</section>';
+    (entries.length?'<ul class="absence-list">'+entries.map(item=>'<li>'+absenceRow(item,true)+'</li>').join("")+'</ul>':'<p class="muted small">Aucune absence déclarée dans la maquette.</p>')+'</section>';
 }
 function openAbsence(item){
   const initialDate=item?.start || view.selected || demoDay;
@@ -779,11 +785,9 @@ function drawSide(){
     const type = typeOn(date,days);
     const events = dayEvents(date,type);
     content = '<h2>'+cap(dateName(date))+'</h2><p class="muted">'+eventNames[type][0]+'</p>';
-    if(view.role==="cp"){
-      for(const item of absences().filter(record=>covers(record,date))){
-        content += '<p><button class="text-btn" data-action="edit-absence" data-id="'+item.id+'">'+esc(item.reason)+' · Voir l’absence</button></p>';
-      }
-    }
+    const declaredAbsences=absences().filter(record=>covers(record,date));
+    if(view.role==="cp")content += declaredAbsences.map(item=>absenceRow(item)).join("");
+    else if(declaredAbsences.length)content += '<p class="absence-strip">Absence</p>';
     if(events.length)content += '<ul class="day-events">'+events.map(([kind,text])=>'<li class="calendar-event '+kind+'">'+esc(text)+'</li>').join("")+'</ul>';
     if(view.role==="ma" && days.has(date)){
       const problem = sourceError(date,days);
