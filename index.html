@@ -78,6 +78,15 @@
 .cp-review-controls{margin-bottom:10px}
 .cp-review-controls .refusal-editor{margin-top:8px}
 @media(min-width:821px){.cp-calendar .side.is-flow{max-height:calc(100dvh - 26px);overflow:auto}}
+.credit-control{margin-top:5px}.credit-control .btn{min-height:31px;font-size:.78rem}.credit-control p{margin:4px 0 0}
+.absence-mode .day{cursor:crosshair;user-select:none}
+.absence-strip{display:block;width:100%;margin-top:auto;padding:2px 4px;border-radius:4px;background:#643599;color:#fff;text-align:left;font-size:.68rem;font-weight:750;line-height:1.2;overflow-wrap:anywhere}
+.absence-mode .day.is-absence-draft,.absence-mode .day.is-absence-drag{box-shadow:inset 0 0 0 3px #643599}
+.absence-mode .is-absence-draft .absence-strip{background:#fff;color:#643599;outline:1px solid #643599;outline-offset:-1px}
+.absence-period{padding:9px 10px;margin:9px 0;background:#f5eefb;border-radius:6px;color:#422462}
+.absence-list{list-style:none;padding:0;margin:6px 0 0}.absence-list li+li{border-top:1px solid var(--edge)}.absence-list .text-btn{display:block;padding:7px 0;text-align:left}.absence-list .small{display:block;font-weight:400}.absence-file{overflow-wrap:anywhere}.absence-file input{max-width:100%}
+#absence-form .actions{margin-top:11px}
+@media(max-width:510px){.absence-strip{font-size:.55rem;padding:1px 2px}}
 </style>
 </head>
 <body>
@@ -107,7 +116,7 @@
 <main class="content">
 <div class="hero">
 <div><p class="eyebrow">Camille Martin · Bachelor Communication</p><h1>Calendrier de formation</h1><p class="muted">Consultez les journées prévues et suivez les demandes de modification.</p></div>
-<div><div class="actions" id="hero-actions"></div><p id="credit-help" class="muted small" hidden></p></div>
+<div><div class="actions" id="hero-actions"></div></div>
 </div>
 <div class="info-box alert" id="notice" role="status" tabindex="-1"></div>
 <section class="metrics card" id="metrics" aria-label="Repères du calendrier"></section>
@@ -125,6 +134,7 @@
 <span><i class="swatch" style="background:var(--company)"></i>Entreprise</span>
 <span><i class="swatch" style="background:var(--fixed)"></i>Formation verrouillée</span>
 <span><i class="swatch" style="background:var(--quiet)"></i>Repos / férié</span>
+<span id="absence-legend" hidden><i class="swatch" style="background:#643599"></i>Absence</span>
 <span class="move-legend" hidden><i class="swatch source"></i>Jour à déplacer</span>
 <span class="move-legend" hidden><i class="swatch destination"></i>Nouvelle date proposée</span>
 </div>
@@ -449,12 +459,17 @@ function drawCalendar(){
   const flagged = flagsForRequest(preview);
   for(const item of document.querySelectorAll(".move-legend"))item.hidden=!(view.mode==="move" || removed.length || added.length || previewDays);
   const fullCalendar = view.role==="cp";
+  const selectingAbsence = fullCalendar && view.mode==="absence";
+  const entries = fullCalendar ? absences().filter(item=>!selectingAbsence || item.id!==view.absence.id) : [];
+  $("absence-legend").hidden=!fullCalendar;
+  $("days").classList.toggle("absence-mode",selectingAbsence);
   $("cal-controls").hidden=fullCalendar;
   $("weekdays").hidden=fullCalendar;
   $("days").classList.toggle("month-stack",fullCalendar);
   $("days").closest(".workspace").classList.toggle("cp-calendar",fullCalendar);
   $("month-title").textContent = fullCalendar?"Calendrier complet":cap(monthName(view.month));
-  const lesson = view.mode==="move"?"Cliquez sur les jours de formation à retirer et sur les nouvelles dates. Recliquez pour désélectionner.":
+  const lesson = selectingAbsence?"Cliquez sur le premier puis sur le dernier jour, ou glissez d’une date à l’autre.":
+    view.mode==="move"?"Cliquez sur les jours de formation à retirer et sur les nouvelles dates. Recliquez pour désélectionner.":
     draftPlan?"Calendrier prévisionnel · Cliquez sur les dates pour équilibrer le nombre de jours de formation.":
     preview?"Aperçu de la demande · Les dates en vigueur restent applicables jusqu’à la validation.":"";
   $("instruction").innerHTML = lesson ? '<div class="cal-instruction">'+lesson+'</div>' : "";
@@ -478,14 +493,18 @@ function drawCalendar(){
       const label = isFrom?"À déplacer":isTo?"Date proposée":name;
       const eventLabels = events.map(([,text])=>text).filter(text=>text!==label);
       const reasons = flagged.get(date);
-      const title = cap(dateName(date,true))+" · "+[label,...eventLabels].join(" · ")+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
+      const absencesToday = entries.filter(item=>covers(item,date));
+      const absenceDraft = selectingAbsence && covers(view.absence,date);
+      const absenceLabel = absenceDraft ? "Période sélectionnée" : absencesToday.length ? [...new Set(absencesToday.map(item=>item.reason))].join(" · ") : "";
+      const band = absenceLabel ? '<span class="absence-strip" aria-hidden="true">'+esc(absenceLabel)+'</span>' : "";
+      const title = cap(dateName(date,true))+" · "+[label,...eventLabels,...(absenceLabel?[absenceLabel]:[])].join(" · ")+(pendingDate?" · Demande en cours":"")+(reasons?" · À vérifier · "+reasons.join(" · "):"");
       const availability = eligible ? " eligible" : choose && !picked ? " unavailable" : "";
       const lock = (hasCoach(date)||["fixed","validated","entry","end"].includes(type)) && !isFrom && !isTo;
-      const classes = "day "+(hasCoach(date)&&type==="training"?"fixed":style)+(lock?" has-lock":"")+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability;
+      const classes = "day "+(hasCoach(date)&&type==="training"?"fixed":style)+(lock?" has-lock":"")+(isFrom?" is-source":"")+(isTo?" is-destination":"")+(date===demoDay?" today":"")+(picked?" picked":"")+(reasons?" needs-review":"")+availability+(absenceDraft?" is-absence-draft":"");
       const marker = reasons?'<span class="review-marker" aria-hidden="true">!</span>':lock?'<span class="date-icon" aria-hidden="true">🔒</span>':"";
       const eventRows = events.map(([kind,text])=>'<span class="calendar-event '+kind+'" aria-hidden="true">'+esc(text)+'</span>').join("");
       const tag = pendingDate&&!isFrom&&!isTo?'<span class="day-tag">En attente</span>':"";
-      cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+title+'"'+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+esc(blocked?title+" · "+blocked:title)+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+eventRows+tag+'</button>');
+      cells.push('<button type="button" class="'+classes+'" data-action="date" data-id="'+date+'" aria-label="'+esc(title)+'"'+(selectingAbsence?' aria-pressed="'+absenceDraft+'"':"")+(choose?' aria-pressed="'+Boolean(isFrom||isTo)+'"':"")+' title="'+esc(blocked?title+" · "+blocked:title)+'"><span class="num">'+Number(date.slice(-2))+'</span>'+marker+eventRows+tag+band+'</button>');
     }
     while(cells.length%7) cells.push('<span class="no-day" aria-hidden="true"></span>');
     return cells.join("");
@@ -507,19 +526,19 @@ function drawSummary(){
   $("role-label").textContent=view.role==="cp"?"Coordinateur pédagogique":"Maître d’apprentissage";
   const rule = remaining();
   const held = moveDays(pending());
-  const creditHelp=$("credit-help");
-  creditHelp.hidden=view.role!=="cp";
-  creditHelp.textContent=rule>0?"La rallonge de 10 jours est disponible quand le solde atteint zéro.":"Solde épuisé. Vous pouvez ajouter 10 jours de déplacement.";
+  const creditControl=view.role==="cp" ?
+    '<div class="credit-control"><button class="btn" type="button" data-action="add-credit" aria-describedby="credit-help" '+(rule>0?"disabled":"")+'>+ Ajouter 10 déplacements</button>'+
+    '<p id="credit-help" class="muted small">'+(rule>0?"Disponible quand le solde atteint zéro.":"Le solde est épuisé.")+'</p></div>' : "";
   const values = [
     ["▦","Jour habituel",cap(weekdays[effectiveDay(demoDay)]),"glyph-amber"],
     ["↻","Déplacements restants",rule+" sur "+totalQuota(),"",held ? held+" en attente de validation" : ""],
     ["◷","Demandes en cours",String(pending().length),"glyph-green"]
   ];
-  $("metrics").innerHTML = values.map(([icon,label,value,style,detail])=>'<div class="metric"><span class="glyph '+style+'" aria-hidden="true">'+icon+'</span><div><div class="metric-label">'+label+'</div><div class="metric-value">'+value+'</div>'+(detail?'<div class="metric-label">'+detail+'</div>':"")+'</div></div>').join("");
+  $("metrics").innerHTML = values.map(([icon,label,value,style,detail])=>'<div class="metric"><span class="glyph '+style+'" aria-hidden="true">'+icon+'</span><div><div class="metric-label">'+label+'</div><div class="metric-value">'+value+'</div>'+(detail?'<div class="metric-label">'+detail+'</div>':"")+(label==="Déplacements restants"?creditControl:"")+'</div></div>').join("");
   $("hero-actions").innerHTML = view.role==="ma" ?
     '<button class="btn primary" data-action="start">Déplacer des jours de formation</button><button class="btn" data-action="rhythm">Changer le jour habituel</button>' :
-    '<button class="btn primary" data-action="show-pending">Voir les demandes à traiter</button>'+
-    '<button class="btn" type="button" data-action="add-credit" aria-describedby="credit-help" '+(rule>0?"disabled":"")+'>Ajouter 10 jours</button>';
+    '<button class="btn primary" data-action="start-absence">Déclarer une absence</button>'+
+    '<button class="btn" data-action="show-pending">Voir les demandes à traiter</button>';
 }
 function drawRequests(){
   const cp = view.role==="cp";
@@ -646,12 +665,111 @@ function requestPanel(r){
       (view.role==="ma"&&r.type==="rhythm"?'<p>Vous serez informé dès que votre demande aura été traitée.</p>':"")+'</div>':"")+
     (r.status==="pending"&&view.role==="cp"?requestReview(r):"");
 }
+const absenceReasons=["Congés","Arrêt maladie","Congé maternité","Raisons familiales","Fêtes religieuses","Jour férié","Convocation administrative"];
+const absences=()=>model.absences ?? [];
+const covers=({start,end},date)=>Boolean(start && date>=start && date<=(end || start));
+function absenceDates({start,end}){
+  return start===end ? cap(dateName(start,true)) : "Du "+dateName(start,true)+" au "+dateName(end,true);
+}
+function absenceCounts({start,end},days=published()){
+  const counts={formation:0,entreprise:0,nonOuvres:0};
+  for(let date=start;date<=end;date=addDays(date,1)){
+    if(days.has(date))counts.formation++;
+    else if(!workday(date))counts.nonOuvres++;
+    else counts.entreprise++;
+  }
+  return counts;
+}
+function absencePeriod(){
+  const {start,end}=view.absence;
+  if(!start)return "Sélectionnez le premier jour de l’absence.";
+  if(!end)return 'Début · '+esc(dateName(start,true))+'<br>Choisissez le dernier jour ou <button type="button" class="text-btn" data-action="absence-single">garder une seule journée</button>.';
+  const {formation,entreprise,nonOuvres}=absenceCounts(view.absence);
+  const total=formation+entreprise+nonOuvres;
+  return '<strong>'+esc(absenceDates(view.absence))+'</strong><br>'+total+' jour'+(total===1?' calendaire':'s calendaires')+
+    ' · '+formation+' en formation · '+entreprise+' en entreprise · '+nonOuvres+' non ouvré'+(nonOuvres===1?'':'s');
+}
+function absencePanel(){
+  const item=view.absence;
+  const options=absenceReasons.map(reason=>'<option'+(item.reason===reason?' selected':'')+'>'+esc(reason)+'</option>').join("");
+  return '<h2>'+(item.id?'Modifier l’absence':'Déclarer une absence')+'</h2>'+
+    '<form id="absence-form"><div id="absence-period" class="absence-period" aria-live="polite">'+absencePeriod()+'</div>'+
+    '<label class="field">Motif<select name="absence-reason">'+options+'</select></label>'+
+    '<label class="field absence-file">Justificatif (facultatif)<input type="file" name="absence-file" aria-describedby="absence-file-help"></label>'+
+    (item.fileName?'<p class="small absence-file">Justificatif déclaré · '+esc(item.fileName)+'</p>':"")+
+    '<p class="muted small" id="absence-file-help">Maquette publique · Utilisez un fichier fictif. Seul son nom est conservé.</p>'+
+    '<div class="actions"><button id="save-absence" type="submit" class="btn primary"'+(item.end?'':' disabled')+'>Enregistrer</button>'+
+    '<button class="btn" type="button" data-action="cancel">Annuler</button></div>'+
+    (item.id?'<div class="actions"><button id="ask-absence-removal" class="btn danger" type="button" data-action="remove-absence">Retirer l’absence</button></div>'+
+    '<div class="absence-period" id="absence-removal" hidden><p>Retirer cette absence du calendrier ?</p><div class="actions"><button id="confirm-absence-removal" class="btn danger" type="button" data-action="confirm-remove-absence">Confirmer le retrait</button><button class="btn" type="button" data-action="cancel-remove-absence">Conserver</button></div></div>':"")+'</form>';
+}
+function absenceList(){
+  const entries=absences().slice().sort((a,b)=>a.start.localeCompare(b.start));
+  return '<section class="card side-card"><h2>Absences déclarées</h2>'+
+    (entries.length?'<ul class="absence-list">'+entries.map(item=>'<li><button class="text-btn" data-action="edit-absence" data-id="'+item.id+'">'+esc(item.reason)+'<span class="small">'+esc(absenceDates(item))+'</span></button></li>').join("")+'</ul>':'<p class="muted small">Aucune absence déclarée dans la maquette.</p>')+'</section>';
+}
+function openAbsence(item){
+  const initialDate=item?.start || view.selected || demoDay;
+  transition("absence");
+  view.absence=item?{...item}:{id:null,start:"",end:"",reason:"Arrêt maladie",fileName:""};
+  render();
+  focusCalendar($("calendar-month-"+monthOf(initialDate)));
+}
+function setAbsenceRange(start,end=""){
+  const [first,last]=end?[start,end].sort():[start,""];
+  Object.assign(view.absence,{start:first,end:last});
+  $("absence-period").innerHTML=absencePeriod();
+  $("save-absence").disabled=!last;
+  drawCalendar();
+}
+function finishAbsence(message){
+  const date=view.absence.start;
+  save();
+  transition("idle");
+  view.selected=date;
+  render();
+  feedback(message,"success");
+  $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
+}
+let absenceDrag=null;
+let draggedAbsenceDate=null;
+const calendarCell=target=>target?.closest("#days button[data-action=date]");
+$("days").addEventListener("pointerdown",event=>{
+  const cell=calendarCell(event.target);
+  if(view.mode!=="absence" || event.pointerType==="touch" || event.button!==0 || !cell)return;
+  absenceDrag={pointer:event.pointerId,start:cell.dataset.id,end:cell.dataset.id};
+});
+document.addEventListener("pointermove",event=>{
+  if(absenceDrag?.pointer!==event.pointerId || view.mode!=="absence")return;
+  const cell=calendarCell(document.elementFromPoint(event.clientX,event.clientY));
+  if(!cell || cell.dataset.id===absenceDrag.end)return;
+  absenceDrag.end=cell.dataset.id;
+  const [start,end]=[absenceDrag.start,absenceDrag.end].sort();
+  for(const button of $("days").querySelectorAll("button[data-action=date]")){
+    button.classList.toggle("is-absence-drag",covers({start,end},button.dataset.id));
+  }
+});
+function finishAbsenceDrag(event){
+  if(absenceDrag?.pointer!==event.pointerId)return;
+  const {start,end}=absenceDrag;
+  absenceDrag=null;
+  for(const cell of $("days").querySelectorAll(".is-absence-drag"))cell.classList.remove("is-absence-drag");
+  if(view.mode!=="absence" || event.type==="pointercancel" || start===end)return;
+  draggedAbsenceDate=end;
+  setTimeout(()=>{draggedAbsenceDate=null;},0);
+  setAbsenceRange(start,end);
+  $("days").querySelector('[data-id="'+end+'"]')?.focus({preventScroll:true});
+}
+document.addEventListener("pointerup",finishAbsenceDrag);
+document.addEventListener("pointercancel",finishAbsenceDrag);
+
 function drawSide(){
   const side = $("side");
   const mode = view.mode;
-  side.classList.toggle("is-flow",["move","rhythm","request"].includes(mode));
+  side.classList.toggle("is-flow",["move","rhythm","request","absence"].includes(mode));
   let content = "";
-  if(mode==="move") content = movementPanel();
+  if(mode==="absence") content = absencePanel();
+  else if(mode==="move") content = movementPanel();
   else if(mode==="rhythm") content = rhythmPanel();
   else if(mode==="request") content = requestPanel(model.requests.find(r=>r.id===view.request));
   else if(selectedDate()){
@@ -659,13 +777,18 @@ function drawSide(){
     const type = typeOn(date,days);
     const events = dayEvents(date,type);
     content = '<h2>'+cap(dateName(date))+'</h2><p class="muted">'+eventNames[type][0]+'</p>';
+    if(view.role==="cp"){
+      for(const item of absences().filter(record=>covers(record,date))){
+        content += '<p><button class="text-btn" data-action="edit-absence" data-id="'+item.id+'">'+esc(item.reason)+' · Voir l’absence</button></p>';
+      }
+    }
     if(events.length)content += '<ul class="day-events">'+events.map(([kind,text])=>'<li class="calendar-event '+kind+'">'+esc(text)+'</li>').join("")+'</ul>';
     if(view.role==="ma" && days.has(date)){
       const problem = sourceError(date,days);
       if(problem) content += '<div class="info-box warn">'+esc(problem)+'</div>';
     }
   }
-  side.innerHTML = (content?'<section class="card side-card">'+content+'</section>':"")+summaryCard();
+  side.innerHTML = (content?'<section class="card side-card">'+content+'</section>':"")+(view.role==="cp"?absenceList():"")+summaryCard();
   if(mode==="rhythm")drawRhythmStatus();
 }
 function render(){
@@ -682,6 +805,12 @@ function openRequest(request){
   render();
 }
 function handleDay(date){
+  if(view.role==="cp" && view.mode==="absence"){
+    if(view.absence.start && !view.absence.end)setAbsenceRange(view.absence.start,date);
+    else setAbsenceRange(date);
+    $("days").querySelector('[data-id="'+date+'"]')?.focus({preventScroll:true});
+    return;
+  }
   const days = published();
   if(view.role==="ma" && view.mode==="rhythm"){adjustRhythm(date);return;}
   if(view.role==="cp" || view.mode==="request"){
@@ -827,7 +956,28 @@ document.addEventListener("click", event=>{
     feedback("10 jours de déplacement ajoutés. Solde disponible · "+remaining()+" jours.","success");
     return;
   }
-  if(action==="date"){handleDay(id); return;}
+  if(action==="date"){
+    if(event.detail===0 || id!==draggedAbsenceDate)handleDay(id);
+    return;
+  }
+  if(view.role==="cp" && ["start-absence","edit-absence","absence-single","remove-absence","confirm-remove-absence","cancel-remove-absence"].includes(action)){
+    if(action==="start-absence")openAbsence();
+    if(action==="edit-absence"){
+      const item=absences().find(record=>record.id===id);
+      if(item)openAbsence(item);
+    }
+    if(view.mode!=="absence")return;
+    if(action==="absence-single")setAbsenceRange(view.absence.start,view.absence.start);
+    if(action==="remove-absence" || action==="cancel-remove-absence"){
+      $("absence-removal").hidden=action==="cancel-remove-absence";
+      $(action==="remove-absence"?"confirm-absence-removal":"ask-absence-removal")?.focus();
+    }
+    if(action==="confirm-remove-absence" && view.absence.id){
+      model.absences=absences().filter(item=>item.id!==view.absence.id);
+      finishAbsence("Absence retirée du calendrier.");
+    }
+    return;
+  }
   if(["today","next","prev"].includes(action)){
     jumpMonth(action);
     if(view.blockedDate)feedback();
@@ -915,6 +1065,19 @@ document.addEventListener("input", event=>{
 });
 document.addEventListener("submit", event=>{
   const form = event.target;
+  if(form.id==="absence-form"){
+    event.preventDefault();
+    if(view.role==="cp" && view.mode==="absence" && view.absence.start && view.absence.end){
+      const fields=new FormData(form);
+      const reason=fields.get("absence-reason");
+      if(!absenceReasons.includes(reason))return;
+      const {id,start,end,fileName}=view.absence;
+      const record={id:id ?? "absence-"+(++model.lastId),start,end,reason,fileName:fields.get("absence-file")?.name || fileName};
+      model.absences=[...absences().filter(item=>item.id!==id),record];
+      finishAbsence(id?"Absence mise à jour.":"Absence enregistrée dans le calendrier.");
+    }
+    return;
+  }
   if(form.id!=="rhythm-form" && form.id!=="refuse-form") return;
   event.preventDefault();
   const fields = new FormData(form);
